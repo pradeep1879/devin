@@ -4,21 +4,32 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --hot .src/index.ts",
+    "dev": "bun --hot src/index.ts",
     "start": "NODE_ENV=production bun src/index.ts",
     "build": "bun run build.ts",
-    "typecheck": "bun check"
+    "test": "bun test --preload ./test/setup.ts",
+    "check-types": "bunx tsc --noEmit -p tsconfig.json",
+    "typecheck": "bun run check-types"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.4",
+    "axios": "^1.21.1",
+    "better-auth": "^1.7.28",
     "bun-plugin-tailwind": "^0.1.2",
+    "dotenv": "^18.0.10",
     "react": "^19",
     "react-dom": "^19",
+    "react-router-dom": "^7.18.7",
+    "sonner": "^2.0.8",
     "tailwindcss": "^4.1.11"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.13",
+    "@types/bun": "latest",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "@types/bun": "latest"
+    "happy-dom": "^21.0.4"
   },
   "peerDependencies": {
     "typescript": "^7"

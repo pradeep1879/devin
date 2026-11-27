@@ -16,6 +16,7 @@ const result = await Bun.build({
   sourcemap: "linked",
   define: {
     "process.env.NODE_ENV": JSON.stringify("production"),
+    __API_BASE_URL__: JSON.stringify(process.env.BUN_PUBLIC_API_URL ?? "http://localhost:3001"),
   },
 });
 
