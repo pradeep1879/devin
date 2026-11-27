@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client"
   output   = "../generated/prisma"
@@ -14,109 +13,130 @@ enum ProjectSource {
 }
 
 model User {
-  id                  String               @id @default(uuid())
-  email               String               @unique
-  name                String
-
+  id            String  @id @default(uuid())
+  email         String  @unique
+  name          String
+  emailVerified Boolean @default(false)
+  image         String?
   githubInstallations GithubInstallation[]
   projects            Project[]
+  sessions            Session[]
+  accounts            Account[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
 
-  createdAt           DateTime             @default(now())
-  updatedAt           DateTime             @updatedAt
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  @@index([identifier])
 }
 
 model GithubInstallation {
-  id                   String             @id @default(uuid())
-  installationId       BigInt             @unique
-
-  accountId            BigInt
-  accountLogin         String
-  accountType          String
-  repositorySelection  String
-
-  userId               String
-  user                 User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  repositories         GithubRepository[]
-
-  createdAt            DateTime           @default(now())
-  updatedAt            DateTime           @updatedAt
-
+  id             String @id @default(uuid())
+  installationId BigInt @unique
+  accountId           BigInt
+  accountLogin        String
+  accountType         String
+  repositorySelection String
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repositories GithubRepository[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
   @@index([userId])
 }
 
 model GithubRepository {
-  id                    String             @id @default(uuid())
-  repositoryId          BigInt             @unique
-
-  name                  String
-  owner                 String
-  defaultBranch         String
-  fullName              String
-  cloneUrl              String
-  htmlUrl               String
-  isPrivate             Boolean
-
-  githubInstallationId  String
-  installation          GithubInstallation @relation(fields: [githubInstallationId], references: [id], onDelete: Cascade)
-
-  projects              Project[]
-
-  createdAt             DateTime           @default(now())
-  updatedAt             DateTime           @updatedAt
-
+  id           String @id @default(uuid())
+  repositoryId BigInt @unique
+  name          String
+  owner         String
+  description   String?
+  language      String?
+  defaultBranch String
+  fullName      String
+  cloneUrl      String
+  htmlUrl       String
+  isPrivate     Boolean
+  visibility    String
+  githubInstallationId String
+  installation         GithubInstallation @relation(fields: [githubInstallationId], references: [id], onDelete: Cascade)
+  projects Project[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
   @@index([githubInstallationId])
 }
 
 model Project {
-  id                  String            @id @default(uuid())
-  name                String
-  source              ProjectSource
-
-  userId              String
-  user                User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  githubRepositoryId  String?
-  githubRepository    GithubRepository? @relation(fields: [githubRepositoryId], references: [id], onDelete: SetNull)
-
-  githubBranch        String?
-
-  uploads             ProjectUpload[]
-
-  createdAt           DateTime          @default(now())
-  updatedAt           DateTime          @updatedAt
-
+  id     String        @id @default(uuid())
+  name   String
+  source ProjectSource
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  githubRepositoryId String?
+  githubRepository   GithubRepository? @relation(fields: [githubRepositoryId], references: [id], onDelete: SetNull)
+  githubBranch String?
+  uploads ProjectUpload[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
   @@index([userId])
 }
 
 model ProjectUpload {
-  id            String        @id @default(uuid())
-
-  projectId     String
-  project       Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
-
-  storageKey    String
-  originalName  String
-  size          BigInt
-
-  files         ProjectFile[]
-
-  createdAt     DateTime      @default(now())
-
+  id String @id @default(uuid())
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  storageKey   String
+  originalName String
+  size         BigInt
+  files ProjectFile[]
+  createdAt DateTime @default(now())
   @@index([projectId])
 }
 
 model ProjectFile {
-  id            String        @id @default(uuid())
-
-  uploadId      String
-  upload        ProjectUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
-
-  relativePath  String
-  size          BigInt
-  mimeType      String?
-
-  createdAt     DateTime      @default(now())
-
+  id String @id @default(uuid())
+  uploadId String
+  upload   ProjectUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  relativePath String
+  size         BigInt
+  mimeType     String?
+  createdAt DateTime @default(now())
   @@unique([uploadId, relativePath])
 }

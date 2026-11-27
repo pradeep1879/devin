@@ -7,7 +7,12 @@
     ".": "./client.ts"
   },
   "scripts": {
-    "typecheck": "bun check"
+    "generate": "bunx prisma generate --config prisma7.config.ts",
+    "validate": "bunx prisma validate --config prisma7.config.ts",
+    "migrate-deploy": "bunx prisma migrate deploy --config prisma7.config.ts",
+    "build": "bun run generate",
+    "check-types": "bun run generate && bunx tsc --noEmit -p tsconfig.json",
+    "typecheck": "bun run check-types"
   },
   "devDependencies": {
     "@types/bun": "latest",
