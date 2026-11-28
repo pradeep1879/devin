@@ -2,22 +2,16 @@ import cors from "cors";
 import express from "express";
 import { env } from "./config/env.ts";
 import { errorMiddleware } from "./middleware/error.middleware.ts";
-import { notFoundMiddleware } from "./middleware/not-found.middleware.ts";
-import { requestLoggerMiddleware } from "./middleware/request-logger.middleware.ts";
-import { authRouter } from "./modules/auth/auth.routes.ts";
-import { githubRouter } from "./modules/github/github.routes.ts";
-import { projectRouter } from "./modules/project/project.routes.ts";
-import { uploadRouter } from "./modules/upload/upload.routes.ts";
+import { authApiRouter, betterAuthRouter } from "./modules/auth/auth.routes.ts";
 
 export const app = express();
 app.disable("x-powered-by");
 app.use(cors({ origin: env.clientUrl, credentials: true }));
-app.use(requestLoggerMiddleware);
-app.use("/api/auth", authRouter);
+
+// Better Auth must read the original request body, so mount it before express.json().
+app.use("/api/auth", betterAuthRouter);
 app.use(express.json({ limit: "1mb" }));
-app.get("/health", (_req, res) => res.json({ status: "ok" }));
-app.use("/api/github", githubRouter);
-app.use("/api/projects", projectRouter);
-app.use("/api/uploads", uploadRouter);
-app.use(notFoundMiddleware);
+app.use("/api/v1/auth", authApiRouter);
+app.get("/health", (_request, response) => response.json({ status: "ok" }));
+app.use((_request, response) => response.status(404).json({ success: false, message: "Not found" }));
 app.use(errorMiddleware);
