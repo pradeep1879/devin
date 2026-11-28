@@ -1,7 +1,26 @@
 import dotenv from "dotenv";
 import path from "node:path";
 
-dotenv.config({ path: path.resolve(import.meta.dir, "../../.env") });
+const backendEnvPath = path.resolve(import.meta.dir, "../../.env");
+const webhookSecretWasPreloaded =
+  process.env.GITHUB_WEBHOOK_SECRET !== undefined;
+const backendEnv = dotenv.config({ path: backendEnvPath });
+const backendEnvWebhookSecret = backendEnv.parsed?.GITHUB_WEBHOOK_SECRET;
+
+console.info("GitHub webhook secret configuration source", {
+  source: webhookSecretWasPreloaded
+    ? "preexisting process.env"
+    : backendEnvWebhookSecret !== undefined
+      ? "apps/backend/.env"
+      : "unset",
+  preloadedBeforeBackendDotenv: webhookSecretWasPreloaded,
+  appsBackendEnvDefinesSecret: backendEnvWebhookSecret !== undefined,
+  effectiveValueMatchesAppsBackendEnv:
+    backendEnvWebhookSecret !== undefined &&
+    process.env.GITHUB_WEBHOOK_SECRET !== undefined
+      ? backendEnvWebhookSecret === process.env.GITHUB_WEBHOOK_SECRET
+      : null,
+});
 
 function required(name: string): string {
   const value = process.env[name]?.trim();
@@ -9,13 +28,24 @@ function required(name: string): string {
   return value;
 }
 
-const port = Number(process.env.PORT ?? 3005);
-const backendCandidates = [process.env.BETTER_AUTH_URL, process.env.BACKEND_URL]
-  .filter((value): value is string => Boolean(value?.trim()));
-const backendUrl = backendCandidates[0] ?? `http://localhost:${port}`;
-const clientUrl = process.env.CLIENT_URL ?? "http://localhost:3000";
+function requiredExact(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing required environment variable: ${name}`);
+  return value;
+}
 
-for (const [name, value] of [["BETTER_AUTH_URL", backendUrl], ["CLIENT_URL", clientUrl]] as const) {
+const port = Number(process.env.PORT ?? 3005);
+const backendCandidates = [
+  process.env.BETTER_AUTH_URL,
+  process.env.BACKEND_URL,
+].filter((value): value is string => Boolean(value?.trim()));
+const backendUrl = backendCandidates[0] ?? `http://localhost:${port}`;
+const clientUrl = process.env.CLIENT_URL ?? "http://localhost:3001";
+
+for (const [name, value] of [
+  ["BETTER_AUTH_URL", backendUrl],
+  ["CLIENT_URL", clientUrl],
+] as const) {
   try {
     new URL(value);
   } catch {
@@ -39,6 +69,14 @@ export const env = {
   betterAuthSecret,
   googleClientId: required("GOOGLE_CLIENT_ID"),
   googleClientSecret: required("GOOGLE_CLIENT_SECRET"),
+
+  githubAppSlug: required("GITHUB_APP_SLUG"),
+  githubAppId: required("GITHUB_APP_ID"),
+  githubPrivateKey: required("GITHUB_PRIVATE_KEY"),
   githubClientId: required("GITHUB_CLIENT_ID"),
   githubClientSecret: required("GITHUB_CLIENT_SECRET"),
+  // Keep the exact configured bytes: whitespace can be part of a webhook secret.
+  githubWebhookSecret: requiredExact("GITHUB_WEBHOOK_SECRET"),
+  upstashRedisRestUrl: required("UPSTASH_REDIS_REST_URL"),
+  upstashRedisRestToken: required("UPSTASH_REDIS_REST_TOKEN"),
 };
