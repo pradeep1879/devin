@@ -1,7 +1,6 @@
 import { createAuthClient } from "better-auth/react";
-import { apiBase } from "./apiBase";
 
 export const authClient = createAuthClient({
-  baseURL: apiBase,
+  baseURL: window.location.origin,
   fetchOptions: { credentials: "include" },
 });
