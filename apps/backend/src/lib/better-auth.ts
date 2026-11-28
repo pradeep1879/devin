@@ -33,10 +33,10 @@ export const auth = betterAuth({
     github: {
       clientId: env.githubClientId,
       clientSecret: env.githubClientSecret,
-      // GitHub sign-in is for existing Cloud Agent users only. Users without a
-      // matching Cloud Agent account are sent back to login instead of being
-      // silently registered through OAuth.
-      disableImplicitSignUp: true,
+      // GitHub is also an account creation option. getUserInfo only returns a
+      // verified GitHub email, so Better Auth can safely create a verified
+      // user when no matching Cloud Agent account exists.
+      disableImplicitSignUp: false,
       // GitHub's verified-email lookup below is authoritative in local development;
       // production still requires the stored local account to be verified.
       requireEmailVerification: !isLocalBackend,
