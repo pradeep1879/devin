@@ -4,6 +4,7 @@ import type { AuthSession } from "../types/auth.types.ts";
 import { getAuthSession } from "../modules/auth/auth.service.ts";
 
 export async function requireAuth(request: Request, response: Response, next: NextFunction) {
+  console.log("session: ", )
   try {
     const session = await getAuthSession(fromNodeHeaders(request.headers));
     if (!session) {
