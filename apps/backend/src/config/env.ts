@@ -75,6 +75,12 @@ export const env = {
   githubPrivateKey: required("GITHUB_PRIVATE_KEY"),
   githubClientId: required("GITHUB_CLIENT_ID"),
   githubClientSecret: required("GITHUB_CLIENT_SECRET"),
+
+  e2bApiKey: required("E2B_API_KEY"),
+
+  agentUrl: required("AGENT_URL"),
+  agentSecret: required("AGENT_SECRET"),
+
   // Keep the exact configured bytes: whitespace can be part of a webhook secret.
   githubWebhookSecret: requiredExact("GITHUB_WEBHOOK_SECRET"),
   upstashRedisRestUrl: required("UPSTASH_REDIS_REST_URL"),
