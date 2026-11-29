@@ -4,16 +4,10 @@ import index from "./index.html";
 const server = serve({
   port: Number(process.env.CLIENT_PORT ?? process.env.PORT ?? 3000),
   routes: {
-    "/api/auth/*": async (request) => {
-      const upstreamUrl = new URL(request.url);
-      upstreamUrl.protocol = "http:";
-      upstreamUrl.hostname = "127.0.0.1";
-      upstreamUrl.port = "3005";
-
-      const upstreamRequest = new Request(upstreamUrl, request);
-      upstreamRequest.headers.delete("host");
-      return fetch(upstreamRequest);
-    },
+    "/api/auth/*": proxyBackend,
+    "/api/github/*": proxyBackend,
+    "/api/v1/projects": proxyBackend,
+    "/api/v1/projects/*": proxyBackend,
 
     // Serve index.html for all unmatched routes.
     "/*": index,
@@ -49,5 +43,16 @@ const server = serve({
     console: true,
   },
 });
+
+async function proxyBackend(request: Request): Promise<Response> {
+  const upstreamUrl = new URL(request.url);
+  upstreamUrl.protocol = "http:";
+  upstreamUrl.hostname = "127.0.0.1";
+  upstreamUrl.port = "3005";
+
+  const upstreamRequest = new Request(upstreamUrl, request);
+  upstreamRequest.headers.delete("host");
+  return fetch(upstreamRequest);
+}
 
 console.log(`🚀 Server running at ${server.url}`);
