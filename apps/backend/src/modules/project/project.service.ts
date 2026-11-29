@@ -45,7 +45,6 @@ export async function getProjects(userId: string) {
         select: {
           id: true,
           name: true,
-          repositoryId: true,
           cloneUrl: true,
           owner: true,
           fullName: true,
