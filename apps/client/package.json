@@ -12,6 +12,8 @@
     "typecheck": "bun run check-types"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.4",
+    "axios": "^1.21.1",
     "better-auth": "^1.7.28",
     "bun-plugin-tailwind": "^0.1.2",
     "react": "^19",
