@@ -81,6 +81,8 @@ export const env = {
   agentUrl: required("AGENT_URL"),
   agentSecret: required("AGENT_SECRET"),
 
+  redisUrl: required("QUEUE_REDIS_URL"),
+
   // Keep the exact configured bytes: whitespace can be part of a webhook secret.
   githubWebhookSecret: requiredExact("GITHUB_WEBHOOK_SECRET"),
   upstashRedisRestUrl: required("UPSTASH_REDIS_REST_URL"),
