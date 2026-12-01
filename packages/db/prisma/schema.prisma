@@ -1,6 +1,7 @@
 generator client {
-  provider = "prisma-client"
-  output   = "../generated/prisma"
+  provider        = "prisma-client"
+  output          = "../generated/prisma"
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -10,6 +11,42 @@ datasource db {
 enum ProjectSource {
   GITHUB
   UPLOAD
+  EMPTY
+  TEMPLATE
+}
+
+enum AgentRunStatus {
+  QUEUED
+  STARTING
+  RUNNING
+  WAITING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum GithubInstallationStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum ConversationStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum ChatMessageRole {
+  USER
+  ASSISTANT
+}
+
+enum ChatMessageStatus {
+  PENDING
+  STREAMING
+  COMPLETED
+  FAILED
+  CANCELLED
 }
 
 model User {
@@ -18,125 +55,995 @@ model User {
   name          String
   emailVerified Boolean @default(false)
   image         String?
+
   githubInstallations GithubInstallation[]
   projects            Project[]
   sessions            Session[]
   accounts            Account[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
 model Session {
-  id        String   @id
-  expiresAt DateTime
+  id        String   @id @default(uuid())
   token     String   @unique
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  expiresAt DateTime
   ipAddress String?
   userAgent String?
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
   @@index([userId])
 }
 
 model Account {
-  id                    String    @id
-  accountId             String
-  providerId            String
-  userId                String
-  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id         String @id @default(uuid())
+  accountId  String
+  providerId String
+  userId     String
+
+  password String?
+
   accessToken           String?
   refreshToken          String?
   idToken               String?
   accessTokenExpiresAt  DateTime?
   refreshTokenExpiresAt DateTime?
   scope                 String?
-  password              String?
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([providerId, accountId])
   @@index([userId])
 }
 
 model Verification {
-  id         String   @id
+  id         String   @id @default(uuid())
   identifier String
   value      String
   expiresAt  DateTime
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
   @@index([identifier])
 }
 
 model GithubInstallation {
-  id             String @id @default(uuid())
-  installationId BigInt @unique
+  id                  String                   @id @default(uuid())
+  installationId      BigInt                   @unique
   accountId           BigInt
   accountLogin        String
   accountType         String
   repositorySelection String
+  status              GithubInstallationStatus @default(ACTIVE)
+  htmlUrl             String?
+
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   repositories GithubRepository[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
   @@index([userId])
 }
 
 model GithubRepository {
-  id           String @id @default(uuid())
-  repositoryId BigInt @unique
+  id            String  @id @default(uuid())
+  repositoryId  BigInt
   name          String
   owner         String
   description   String?
   language      String?
-  defaultBranch String
+  defaultBranch String?
   fullName      String
   cloneUrl      String
   htmlUrl       String
   isPrivate     Boolean
   visibility    String
+  isAccessible  Boolean @default(true)
+
   githubInstallationId String
   installation         GithubInstallation @relation(fields: [githubInstallationId], references: [id], onDelete: Cascade)
+
   projects Project[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@unique([repositoryId, githubInstallationId])
   @@index([githubInstallationId])
 }
 
 model Project {
-  id     String        @id @default(uuid())
-  name   String
-  source ProjectSource
+  id          String        @id @default(uuid())
+  name        String
+  description String?
+  source      ProjectSource
+
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   githubRepositoryId String?
   githubRepository   GithubRepository? @relation(fields: [githubRepositoryId], references: [id], onDelete: SetNull)
-  githubBranch String?
-  uploads ProjectUpload[]
+  githubBranch       String?
+
+  uploads       ProjectUpload[]
+  conversations Conversation[]
+  agentRuns     AgentRun[]
+  artifacts     Artifact[]
+
+  archivedAt DateTime?
+  /// Immutable identifier in the external project-template registry.
+  templateId String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
   @@index([userId])
+  @@index([githubRepositoryId])
 }
 
 model ProjectUpload {
-  id String @id @default(uuid())
+  id        String  @id @default(uuid())
   projectId String
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
   storageKey   String
   originalName String
+  contentType  String?
   size         BigInt
+
   files ProjectFile[]
+
   createdAt DateTime @default(now())
+
   @@index([projectId])
 }
 
 model ProjectFile {
-  id String @id @default(uuid())
+  id       String        @id @default(uuid())
   uploadId String
   upload   ProjectUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+
   relativePath String
   size         BigInt
   mimeType     String?
+
   createdAt DateTime @default(now())
+
   @@unique([uploadId, relativePath])
+}
+
+model Conversation {
+  id                String             @id @default(uuid())
+  projectId         String
+  project           Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title             String
+  status            ConversationStatus @default(ACTIVE)
+  activeRunId       String?            @unique
+  activeRun         AgentRun?          @relation("ActiveConversationRun", fields: [activeRunId], references: [id], onDelete: SetNull)
+  nextEventSequence BigInt             @default(1)
+
+  chatMessages   ChatMessage[]
+  agentRuns      AgentRun[]      @relation("ConversationRuns")
+  agentInstances AgentInstance[]
+  workspaces     Workspace[]
+  runEvents      RunEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([id, projectId])
+  @@index([projectId, updatedAt])
+}
+
+model ChatMessage {
+  id              String            @id @default(uuid())
+  conversationId  String
+  conversation    Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  runId           String?
+  run             AgentRun?         @relation("RunChatMessages", fields: [runId], references: [id], onDelete: SetNull)
+  role            ChatMessageRole
+  content         Json
+  status          ChatMessageStatus @default(PENDING)
+  clientMessageId String?
+
+  triggeredRun AgentRun? @relation("RunTriggerMessage")
+  finalizedRun AgentRun? @relation("RunFinalMessage")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([conversationId, clientMessageId])
+  @@index([conversationId, createdAt, id])
+  @@index([runId])
+}
+
+
+model AgentRun {
+  id                String            @id @default(uuid())
+  task              String
+  status            AgentRunStatus    @default(QUEUED)
+  waitingReason     RunWaitingReason?
+  triggerMessageId  String            @unique
+  triggerMessage    ChatMessage       @relation("RunTriggerMessage", fields: [triggerMessageId], references: [id], onDelete: NoAction)
+  finalMessageId    String?           @unique
+  finalMessage      ChatMessage?      @relation("RunFinalMessage", fields: [finalMessageId], references: [id], onDelete: SetNull)
+  startedAt         DateTime?
+  finishedAt        DateTime?
+  cancelRequestedAt DateTime?
+  errorCode         String?
+  errorMessage      String?
+
+  maxDurationMs Int
+  maxTokens     BigInt
+  /// USD; includes model calls made by all descendant agents and compaction.
+  maxCost       Decimal @db.Decimal(18, 8)
+  maxAgentCount Int
+  maxDepth      Int     @default(4)
+
+  projectId      String
+  project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  conversationId String
+  conversation   Conversation @relation("ConversationRuns", fields: [conversationId, projectId], references: [id, projectId], onDelete: Cascade)
+
+  activeInConversation Conversation?        @relation("ActiveConversationRun")
+  chatMessages         ChatMessage[]        @relation("RunChatMessages")
+  tasks                AgentTask[]
+  executions           AgentExecution[]
+  communications       AgentCommunication[]
+  changeSets           ChangeSet[]
+  artifacts            Artifact[]
+  events               RunEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([conversationId], map: "AgentRun_one_active_per_conversation", where: raw("\"status\" IN ('QUEUED', 'STARTING', 'RUNNING', 'WAITING')"))
+  @@unique([id, conversationId])
+  @@index([projectId, createdAt])
+  @@index([conversationId, createdAt])
+  @@index([status, createdAt])
+}
+
+
+model AgentDefinition {
+  id             String   @id @default(uuid())
+  name           String
+  version        Int      @default(1)
+  description    String?
+  systemPrompt   String
+  model          String
+  allowedTools   String[] @default([])
+  defaultBudgets Json     @default("{}")
+  canDelegate    Boolean  @default(false)
+
+  allowedChildDefinitions  AgentDefinition[] @relation("AllowedAgentDefinitions")
+  allowedParentDefinitions AgentDefinition[] @relation("AllowedAgentDefinitions")
+  instances                AgentInstance[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([name, version])
+}
+
+
+model AgentInstance {
+  id                  String              @id @default(uuid())
+  conversationId      String
+  conversation        Conversation        @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  definitionId        String
+  definition          AgentDefinition     @relation(fields: [definitionId], references: [id], onDelete: Restrict)
+  parentAgentId       String?
+  parentAgent         AgentInstance?      @relation("AgentHierarchy", fields: [parentAgentId, conversationId], references: [id, conversationId], onDelete: NoAction, onUpdate: NoAction)
+  childAgents         AgentInstance[]     @relation("AgentHierarchy")
+  role                AgentInstanceRole
+  name                String
+  purpose             String
+  depth               Int
+  status              AgentInstanceStatus @default(ACTIVE)
+  /// Allocate private-history sequence numbers atomically.
+  nextMessageSequence BigInt              @default(1)
+
+  executions             AgentExecution[]
+  messages               AgentMessage[]
+  memories               AgentMemory[]
+  compactions            ContextCompaction[]
+  checkpoints            AgentCheckpoint[]
+  assignedTasks          AgentTask[]          @relation("AssignedAgentTasks")
+  createdTasks           AgentTask[]          @relation("CreatedAgentTasks")
+  sentCommunications     AgentCommunication[] @relation("CommunicationSender")
+  receivedCommunications AgentCommunication[] @relation("CommunicationRecipient")
+  workspaces             Workspace[]
+  events                 RunEvent[]
+
+  createdAt DateTime  @default(now())
+  retiredAt DateTime?
+
+  @@unique([id, conversationId])
+  @@unique([conversationId], map: "AgentInstance_one_main_per_conversation", where: raw("\"role\" = 'MAIN'"))
+  @@index([conversationId, status])
+  @@index([definitionId])
+  @@index([parentAgentId, conversationId])
+}
+
+
+model AgentTask {
+  id                 String          @id @default(uuid())
+  conversationId     String
+  runId              String
+  run                AgentRun        @relation(fields: [runId, conversationId], references: [id, conversationId], onDelete: Cascade, onUpdate: NoAction)
+  parentTaskId       String?
+  parentTask         AgentTask?      @relation("TaskHierarchy", fields: [parentTaskId, runId], references: [id, runId], onDelete: NoAction, onUpdate: NoAction)
+  childTasks         AgentTask[]     @relation("TaskHierarchy")
+  assignedAgentId    String?
+  assignedAgent      AgentInstance?  @relation("AssignedAgentTasks", fields: [assignedAgentId, conversationId], references: [id, conversationId], onDelete: NoAction, onUpdate: NoAction)
+  createdByAgentId   String
+  createdByAgent     AgentInstance   @relation("CreatedAgentTasks", fields: [createdByAgentId, conversationId], references: [id, conversationId], onDelete: NoAction, onUpdate: NoAction)
+  title              String
+  instructions       String
+  acceptanceCriteria String?
+  status             AgentTaskStatus @default(PENDING)
+  priority           Int             @default(0)
+  delegationKey      String
+  resultSummary      String?
+
+  dependencies   TaskDependency[]     @relation("DependentTask")
+  dependents     TaskDependency[]     @relation("PrerequisiteTask")
+  executions     AgentExecution[]
+  communications AgentCommunication[]
+
+  createdAt  DateTime  @default(now())
+  startedAt  DateTime?
+  finishedAt DateTime?
+
+  @@unique([id, runId])
+  @@unique([runId, createdByAgentId, delegationKey])
+  @@index([runId, status, priority])
+  @@index([parentTaskId, runId])
+  @@index([assignedAgentId, status])
+  @@index([createdByAgentId])
+}
+
+
+model TaskDependency {
+  id              String                  @id @default(uuid())
+  runId           String
+  taskId          String
+  task            AgentTask               @relation("DependentTask", fields: [taskId, runId], references: [id, runId], onDelete: Cascade, onUpdate: NoAction)
+  dependsOnTaskId String
+  dependsOnTask   AgentTask               @relation("PrerequisiteTask", fields: [dependsOnTaskId, runId], references: [id, runId], onDelete: Cascade, onUpdate: NoAction)
+  condition       TaskDependencyCondition @default(SUCCESS)
+
+  @@unique([taskId, dependsOnTaskId])
+  @@index([dependsOnTaskId, runId])
+  @@index([runId])
+}
+
+
+model AgentExecution {
+  id                 String               @id @default(uuid())
+  conversationId     String
+  runId              String
+  run                AgentRun             @relation(fields: [runId, conversationId], references: [id, conversationId], onDelete: Cascade, onUpdate: NoAction)
+  taskId             String
+  task               AgentTask            @relation(fields: [taskId, runId], references: [id, runId], onDelete: Cascade, onUpdate: NoAction)
+  agentInstanceId    String
+  agentInstance      AgentInstance        @relation(fields: [agentInstanceId, conversationId], references: [id, conversationId], onDelete: NoAction, onUpdate: NoAction)
+  parentExecutionId  String?
+  parentExecution    AgentExecution?      @relation("ExecutionHierarchy", fields: [parentExecutionId, runId], references: [id, runId], onDelete: NoAction, onUpdate: NoAction)
+  childExecutions    AgentExecution[]     @relation("ExecutionHierarchy")
+  attemptNumber      Int                  @default(1)
+  workspaceId        String?
+  workspace          Workspace?           @relation("ExecutionWorkspace", fields: [workspaceId, conversationId], references: [id, conversationId], onDelete: NoAction, onUpdate: NoAction)
+  status             AgentExecutionStatus @default(QUEUED)
+  phase              AgentExecutionPhase  @default(PREPARING)
+  workerId           String?
+  leaseToken         BigInt               @default(0)
+  leaseExpiresAt     DateTime?
+  heartbeatAt        DateTime?
+  latestCheckpointId String?              @unique
+  latestCheckpoint   AgentCheckpoint?     @relation("LatestExecutionCheckpoint", fields: [latestCheckpointId], references: [id], onDelete: SetNull)
+  effectiveConfig    Json
+  startedAt          DateTime?
+  finishedAt         DateTime?
+  errorCode          String?
+  errorMessage       String?
+
+  messages         AgentMessage[]
+  tools            ToolExecution[]
+  modelInvocations ModelInvocation[]
+  compactions      ContextCompaction[]
+  checkpoints      AgentCheckpoint[]    @relation("ExecutionCheckpoints")
+  communications   AgentCommunication[]
+  sourcedMemories  AgentMemory[]
+  lockedWorkspaces Workspace[]          @relation("WorkspaceWriter")
+  createdRevisions WorkspaceRevision[]
+  changeSets       ChangeSet[]
+  artifacts        Artifact[]
+  events           RunEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([id, runId])
+  @@unique([id, agentInstanceId])
+  @@unique([taskId, attemptNumber])
+  @@unique([taskId], map: "AgentExecution_one_active_per_task", where: raw("\"status\" IN ('QUEUED', 'RUNNING', 'WAITING')"))
+  @@index([runId, status])
+  @@index([agentInstanceId, createdAt])
+  @@index([parentExecutionId, runId])
+  @@index([workspaceId])
+  @@index([status, leaseExpiresAt])
+}
+
+
+model AgentMessage {
+  id              String           @id @default(uuid())
+  agentInstanceId String
+  agentInstance   AgentInstance    @relation(fields: [agentInstanceId], references: [id], onDelete: Cascade)
+  executionId     String
+  execution       AgentExecution   @relation(fields: [executionId, agentInstanceId], references: [id, agentInstanceId], onDelete: Cascade, onUpdate: NoAction)
+  sequence        BigInt
+  role            AgentMessageRole
+  kind            AgentMessageKind
+  content         Json
+  toolExecutionId String?
+  toolExecution   ToolExecution?   @relation(fields: [toolExecutionId, executionId], references: [id, executionId], onDelete: NoAction, onUpdate: NoAction)
+  sourcedMemories AgentMemory[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([agentInstanceId, sequence])
+  @@unique([id, agentInstanceId])
+  @@index([executionId, sequence])
+  @@index([toolExecutionId])
+}
+
+
+model AgentCommunication {
+  id                String                 @id @default(uuid())
+  conversationId    String
+  runId             String
+  run               AgentRun               @relation(fields: [runId, conversationId], references: [id, conversationId], onDelete: Cascade, onUpdate: NoAction)
+  senderAgentId     String
+  senderAgent       AgentInstance          @relation("CommunicationSender", fields: [senderAgentId, conversationId], references: [id, conversationId], onDelete: NoAction, onUpdate: NoAction)
+  recipientAgentId  String
+  recipientAgent    AgentInstance          @relation("CommunicationRecipient", fields: [recipientAgentId, conversationId], references: [id, conversationId], onDelete: NoAction, onUpdate: NoAction)
+  senderExecutionId String
+  senderExecution   AgentExecution         @relation(fields: [senderExecutionId, runId], references: [id, runId], onDelete: Cascade, onUpdate: NoAction)
+  taskId            String?
+  task              AgentTask?             @relation(fields: [taskId, runId], references: [id, runId], onDelete: NoAction, onUpdate: NoAction)
+  type              AgentCommunicationType
+  content           Json
+  artifacts         Artifact[]             @relation("CommunicationArtifacts")
+  deliveredAt       DateTime?
+  createdAt         DateTime               @default(now())
+
+  @@index([runId, createdAt])
+  @@index([senderAgentId])
+  @@index([recipientAgentId, deliveredAt, createdAt])
+  @@index([senderExecutionId, runId])
+  @@index([taskId, runId])
+}
+
+
+model AgentMemory {
+  id                 String            @id @default(uuid())
+  agentInstanceId    String
+  agentInstance      AgentInstance     @relation(fields: [agentInstanceId], references: [id], onDelete: Cascade)
+  kind               AgentMemoryKind
+  key                String?
+  content            String
+  sourceMessageId    String?
+  sourceMessage      AgentMessage?     @relation(fields: [sourceMessageId, agentInstanceId], references: [id, agentInstanceId], onDelete: NoAction, onUpdate: NoAction)
+  sourceExecutionId  String?
+  sourceExecution    AgentExecution?   @relation(fields: [sourceExecutionId, agentInstanceId], references: [id, agentInstanceId], onDelete: NoAction, onUpdate: NoAction)
+  importance         Int               @default(0)
+  status             AgentMemoryStatus @default(ACTIVE)
+  supersedesMemoryId String?           @unique
+  supersedesMemory   AgentMemory?      @relation("MemorySupersession", fields: [supersedesMemoryId, agentInstanceId], references: [id, agentInstanceId], onDelete: NoAction, onUpdate: NoAction)
+  supersededByMemory AgentMemory?      @relation("MemorySupersession")
+  expiresAt          DateTime?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  @@unique([agentInstanceId, key], map: "AgentMemory_one_active_key_per_agent", where: raw("\"status\" = 'ACTIVE'"))
+  @@unique([id, agentInstanceId])
+  @@unique([supersedesMemoryId, agentInstanceId])
+  @@index([agentInstanceId, status, importance])
+  @@index([sourceMessageId])
+  @@index([sourceExecutionId])
+  @@index([expiresAt])
+}
+
+
+model ContextCompaction {
+  id                    String              @id @default(uuid())
+  agentInstanceId       String
+  agentInstance         AgentInstance       @relation(fields: [agentInstanceId], references: [id], onDelete: Cascade)
+  executionId           String
+  execution             AgentExecution      @relation(fields: [executionId, agentInstanceId], references: [id, agentInstanceId], onDelete: Cascade, onUpdate: NoAction)
+  previousCompactionId  String?
+  previousCompaction    ContextCompaction?  @relation("CompactionHistory", fields: [previousCompactionId, agentInstanceId], references: [id, agentInstanceId], onDelete: NoAction, onUpdate: NoAction)
+  nextCompactions       ContextCompaction[] @relation("CompactionHistory")
+  sourceFromSequence    BigInt
+  sourceThroughSequence BigInt
+  summary               String
+  summarySchemaVersion  Int                 @default(1)
+  tokensBefore          BigInt
+  tokensAfter           BigInt
+  modelInvocationId     String
+  modelInvocation       ModelInvocation     @relation(fields: [modelInvocationId, executionId], references: [id, executionId], onDelete: NoAction, onUpdate: NoAction)
+  checkpoints           AgentCheckpoint[]
+  createdAt             DateTime            @default(now())
+
+  @@unique([id, agentInstanceId])
+  @@index([agentInstanceId, createdAt])
+  @@index([executionId])
+  @@index([previousCompactionId])
+  @@index([modelInvocationId])
+}
+
+model AgentCheckpoint {
+  id                  String              @id @default(uuid())
+  agentInstanceId     String
+  agentInstance       AgentInstance       @relation(fields: [agentInstanceId], references: [id], onDelete: NoAction)
+  executionId         String
+  execution           AgentExecution      @relation("ExecutionCheckpoints", fields: [executionId, agentInstanceId], references: [id, agentInstanceId], onDelete: Cascade, onUpdate: NoAction)
+  version             Int
+  phase               AgentExecutionPhase
+  lastMessageSequence BigInt              @default(0)
+  compactionId        String?
+  compaction          ContextCompaction?  @relation(fields: [compactionId, agentInstanceId], references: [id, agentInstanceId], onDelete: NoAction, onUpdate: NoAction)
+  workspaceRevisionId String?
+  workspaceRevision   WorkspaceRevision?  @relation(fields: [workspaceRevisionId], references: [id], onDelete: NoAction)
+  state               Json                @default("{}")
+  stateArtifactId     String?
+  stateArtifact       Artifact?           @relation("CheckpointState", fields: [stateArtifactId], references: [id], onDelete: NoAction)
+  currentForExecution AgentExecution?     @relation("LatestExecutionCheckpoint")
+  createdAt           DateTime            @default(now())
+
+  @@unique([executionId, version])
+  @@index([agentInstanceId])
+  @@index([compactionId])
+  @@index([workspaceRevisionId])
+  @@index([stateArtifactId])
+}
+
+model ToolExecution {
+  id                String              @id @default(uuid())
+  executionId       String
+  execution         AgentExecution      @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  modelInvocationId String?
+  modelInvocation   ModelInvocation?    @relation(fields: [modelInvocationId, executionId], references: [id, executionId], onDelete: NoAction, onUpdate: NoAction)
+  providerCallId    String?
+  toolName          String
+  arguments         Json
+  status            ToolExecutionStatus @default(PENDING)
+  result            Json?
+  resultArtifactId  String?
+  resultArtifact    Artifact?           @relation("ToolResult", fields: [resultArtifactId], references: [id], onDelete: NoAction)
+  stdoutArtifactId  String?
+  stdoutArtifact    Artifact?           @relation("ToolStdout", fields: [stdoutArtifactId], references: [id], onDelete: NoAction)
+  stderrArtifactId  String?
+  stderrArtifact    Artifact?           @relation("ToolStderr", fields: [stderrArtifactId], references: [id], onDelete: NoAction)
+  exitCode          Int?
+  idempotencyKey    String
+  startedAt         DateTime?
+  finishedAt        DateTime?
+  error             String?
+  messages          AgentMessage[]
+  createdAt         DateTime            @default(now())
+
+  @@unique([executionId, idempotencyKey])
+  @@unique([id, executionId])
+  @@unique([modelInvocationId, providerCallId])
+  @@index([executionId, status])
+  @@index([resultArtifactId])
+  @@index([stdoutArtifactId])
+  @@index([stderrArtifactId])
+}
+
+model ModelInvocation {
+  id                String                 @id @default(uuid())
+  executionId       String
+  execution         AgentExecution         @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  purpose           ModelInvocationPurpose
+  provider          String
+  model             String
+  status            ModelInvocationStatus  @default(PENDING)
+  providerRequestId String?
+  inputTokens       BigInt?
+  outputTokens      BigInt?
+  cachedInputTokens BigInt?
+  /// USD; null means the provider has not reported usage/cost yet.
+  cost              Decimal?               @db.Decimal(18, 8)
+  startedAt         DateTime?
+  finishedAt        DateTime?
+  finishReason      String?
+  error             String?
+  tools             ToolExecution[]
+  compactions       ContextCompaction[]
+  createdAt         DateTime               @default(now())
+
+  @@unique([id, executionId])
+  @@index([executionId, createdAt])
+  @@index([status])
+  @@index([provider, providerRequestId])
+}
+
+model Workspace {
+  id                      String             @id @default(uuid())
+  conversationId          String
+  conversation            Conversation       @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  ownerAgentId            String?
+  ownerAgent              AgentInstance?     @relation(fields: [ownerAgentId, conversationId], references: [id, conversationId], onDelete: NoAction, onUpdate: NoAction)
+  parentWorkspaceId       String?
+  parentWorkspace         Workspace?         @relation("WorkspaceHierarchy", fields: [parentWorkspaceId, conversationId], references: [id, conversationId], onDelete: NoAction, onUpdate: NoAction)
+  childWorkspaces         Workspace[]        @relation("WorkspaceHierarchy")
+  kind                    WorkspaceKind
+  status                  WorkspaceStatus    @default(PREPARING)
+  baseCommitSha           String?
+  currentRevisionId       String?            @unique
+  currentRevision         WorkspaceRevision? @relation("CurrentWorkspaceRevision", fields: [currentRevisionId], references: [id], onDelete: NoAction)
+  workingDirectory        String             @default("/home/user/workspace")
+  activeWriterExecutionId String?
+  activeWriterExecution   AgentExecution?    @relation("WorkspaceWriter", fields: [activeWriterExecutionId], references: [id], onDelete: NoAction)
+  writeLeaseToken         BigInt             @default(0)
+  writeLeaseExpiresAt     DateTime?
+
+  executions         AgentExecution[]    @relation("ExecutionWorkspace")
+  revisions          WorkspaceRevision[] @relation("WorkspaceRevisions")
+  sandboxSessions    SandboxSession[]
+  proposedChangeSets ChangeSet[]         @relation("ChangeSetSourceWorkspace")
+  incomingChangeSets ChangeSet[]         @relation("ChangeSetTargetWorkspace")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([id, conversationId])
+  @@unique([conversationId], map: "Workspace_one_primary_per_conversation", where: raw("\"kind\" = 'PRIMARY'"))
+  @@index([conversationId, status])
+  @@index([ownerAgentId, conversationId])
+  @@index([parentWorkspaceId, conversationId])
+  @@index([activeWriterExecutionId])
+  @@index([status, writeLeaseExpiresAt])
+}
+
+model WorkspaceRevision {
+  id                   String              @id @default(uuid())
+  workspaceId          String
+  workspace            Workspace           @relation("WorkspaceRevisions", fields: [workspaceId], references: [id], onDelete: Cascade)
+  parentRevisionId     String?
+  parentRevision       WorkspaceRevision?  @relation("RevisionHistory", fields: [parentRevisionId, workspaceId], references: [id, workspaceId], onDelete: NoAction, onUpdate: NoAction)
+  childRevisions       WorkspaceRevision[] @relation("RevisionHistory")
+  createdByExecutionId String?
+  createdByExecution   AgentExecution?     @relation(fields: [createdByExecutionId], references: [id], onDelete: SetNull)
+  commitSha            String?
+  snapshotArtifactId   String
+  snapshotArtifact     Artifact            @relation("RevisionSnapshot", fields: [snapshotArtifactId], references: [id], onDelete: NoAction)
+  manifestArtifactId   String
+  manifestArtifact     Artifact            @relation("RevisionManifest", fields: [manifestArtifactId], references: [id], onDelete: NoAction)
+
+  currentForWorkspace  Workspace?        @relation("CurrentWorkspaceRevision")
+  checkpoints          AgentCheckpoint[]
+  restoredSandboxes    SandboxSession[]
+  basedChangeSets      ChangeSet[]       @relation("ChangeSetBaseRevision")
+  integratedChangeSets ChangeSet[]       @relation("ChangeSetIntegratedRevision")
+  createdAt            DateTime          @default(now())
+
+  @@unique([id, workspaceId])
+  @@index([workspaceId, createdAt])
+  @@index([parentRevisionId, workspaceId])
+  @@index([createdByExecutionId])
+  @@index([snapshotArtifactId])
+  @@index([manifestArtifactId])
+}
+
+model SandboxSession {
+  id                 String               @id @default(uuid())
+  workspaceId        String
+  workspace          Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  providerId         String               @default("E2B")
+  /// Populated after the provider accepts creation; absent while provisioning.
+  providerSandboxId  String?
+  templateId         String?
+  status             SandboxSessionStatus @default(CREATING)
+  restoredRevisionId String?
+  restoredRevision   WorkspaceRevision?   @relation(fields: [restoredRevisionId, workspaceId], references: [id, workspaceId], onDelete: NoAction, onUpdate: NoAction)
+  lastActivityAt     DateTime             @default(now())
+  expiresAt          DateTime?
+  stoppedAt          DateTime?
+  error              String?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+
+  @@unique([providerId, providerSandboxId])
+  @@unique([workspaceId], map: "SandboxSession_one_live_per_workspace", where: raw("\"status\" IN ('CREATING', 'RUNNING', 'PAUSED')"))
+  @@index([workspaceId, createdAt])
+  @@index([restoredRevisionId, workspaceId])
+  @@index([status, expiresAt])
+}
+
+model ChangeSet {
+  id                   String             @id @default(uuid())
+  runId                String
+  run                  AgentRun           @relation(fields: [runId], references: [id], onDelete: Cascade)
+  executionId          String
+  execution            AgentExecution     @relation(fields: [executionId, runId], references: [id, runId], onDelete: Cascade, onUpdate: NoAction)
+  sourceWorkspaceId    String
+  sourceWorkspace      Workspace          @relation("ChangeSetSourceWorkspace", fields: [sourceWorkspaceId], references: [id], onDelete: NoAction)
+  targetWorkspaceId    String
+  targetWorkspace      Workspace          @relation("ChangeSetTargetWorkspace", fields: [targetWorkspaceId], references: [id], onDelete: NoAction)
+  baseRevisionId       String
+  baseRevision         WorkspaceRevision  @relation("ChangeSetBaseRevision", fields: [baseRevisionId, targetWorkspaceId], references: [id, workspaceId], onDelete: NoAction, onUpdate: NoAction)
+  patchArtifactId      String
+  patchArtifact        Artifact           @relation("ChangeSetPatch", fields: [patchArtifactId], references: [id], onDelete: NoAction)
+  manifestArtifactId   String
+  manifestArtifact     Artifact           @relation("ChangeSetManifest", fields: [manifestArtifactId], references: [id], onDelete: NoAction)
+  status               ChangeSetStatus    @default(PROPOSED)
+  integratedRevisionId String?
+  integratedRevision   WorkspaceRevision? @relation("ChangeSetIntegratedRevision", fields: [integratedRevisionId, targetWorkspaceId], references: [id, workspaceId], onDelete: NoAction, onUpdate: NoAction)
+  summary              String?
+  integratedAt         DateTime?
+  createdAt            DateTime           @default(now())
+
+  @@index([runId, status])
+  @@index([executionId, runId])
+  @@index([sourceWorkspaceId])
+  @@index([targetWorkspaceId, status])
+  @@index([baseRevisionId, targetWorkspaceId])
+  @@index([integratedRevisionId, targetWorkspaceId])
+  @@index([patchArtifactId])
+  @@index([manifestArtifactId])
+}
+
+model Artifact {
+  id          String          @id @default(uuid())
+  projectId   String
+  project     Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  runId       String?
+  run         AgentRun?       @relation(fields: [runId], references: [id], onDelete: SetNull)
+  executionId String?
+  execution   AgentExecution? @relation(fields: [executionId], references: [id], onDelete: SetNull)
+  kind        ArtifactKind
+  storageKey  String          @unique
+  contentType String?
+  size        BigInt
+  checksum    String
+  metadata    Json            @default("{}")
+
+  communications     AgentCommunication[] @relation("CommunicationArtifacts")
+  checkpointStates   AgentCheckpoint[]    @relation("CheckpointState")
+  toolResults        ToolExecution[]      @relation("ToolResult")
+  toolStdouts        ToolExecution[]      @relation("ToolStdout")
+  toolStderrs        ToolExecution[]      @relation("ToolStderr")
+  snapshotRevisions  WorkspaceRevision[]  @relation("RevisionSnapshot")
+  manifestRevisions  WorkspaceRevision[]  @relation("RevisionManifest")
+  changeSetPatches   ChangeSet[]          @relation("ChangeSetPatch")
+  changeSetManifests ChangeSet[]          @relation("ChangeSetManifest")
+  createdAt          DateTime             @default(now())
+
+  @@index([projectId, createdAt])
+  @@index([runId])
+  @@index([executionId])
+}
+
+model RunEvent {
+  id              String          @id @default(uuid())
+  conversationId  String
+  conversation    Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  runId           String
+  run             AgentRun        @relation(fields: [runId, conversationId], references: [id, conversationId], onDelete: Cascade, onUpdate: NoAction)
+  agentInstanceId String?
+  agentInstance   AgentInstance?  @relation(fields: [agentInstanceId, conversationId], references: [id, conversationId], onDelete: NoAction, onUpdate: NoAction)
+  executionId     String?
+  execution       AgentExecution? @relation(fields: [executionId, runId], references: [id, runId], onDelete: NoAction, onUpdate: NoAction)
+  sequence        BigInt
+  sourceEventId   String          @unique
+  type            String
+  visibility      VisibilityType  @default(INTERNAL)
+  payload         Json
+  createdAt       DateTime        @default(now())
+
+  @@unique([conversationId, sequence])
+  @@index([conversationId, visibility, sequence])
+  @@index([runId, sequence])
+  @@index([agentInstanceId])
+  @@index([executionId])
+}
+
+model OutboxEvent {
+  id               String            @id @default(uuid())
+  type             String
+  aggregateId      String
+  payload          Json
+  deduplicationKey String            @unique
+  status           OutboxEventStatus @default(PENDING)
+  attempts         Int               @default(0)
+  availableAt      DateTime          @default(now())
+  lockToken        String?
+  lockedUntil      DateTime?
+  publishedAt      DateTime?
+  lastError        String?
+  createdAt        DateTime          @default(now())
+
+  @@index([status, availableAt])
+  @@index([status, lockedUntil])
+  @@index([type, aggregateId])
+}
+
+enum OutboxEventStatus {
+  PENDING
+  PROCESSING
+  PUBLISHED
+  FAILED
+}
+
+enum VisibilityType {
+  USER
+  INTERNAL
+}
+
+enum ArtifactKind {
+  PATCH
+  FILE_MANIFEST
+  WORKSPACE_SNAPSHOT
+  LOG
+  TEST_REPORT
+  ATTACHMENT
+}
+
+enum ChangeSetStatus {
+  PROPOSED
+  INTEGRATING
+  INTEGRATED
+  CONFLICTED
+  REJECTED
+}
+
+enum SandboxSessionStatus {
+  CREATING
+  RUNNING
+  PAUSED
+  STOPPED
+  EXPIRED
+  FAILED
+}
+
+enum WorkspaceKind {
+  PRIMARY
+  AGENT_BRANCH
+}
+
+enum WorkspaceStatus {
+  PREPARING
+  READY
+  BUSY
+  PAUSED
+  FAILED
+  ARCHIVED
+}
+
+enum ModelInvocationPurpose {
+  AGENT_STEP
+  COMPACTION
+  MEMORY_EXTRACTION
+  SUMMARY
+}
+
+enum ModelInvocationStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+  INCOMPLETE
+}
+
+enum RunWaitingReason {
+  CHILD_TASKS
+  USER_INPUT
+}
+
+enum TaskDependencyCondition {
+  SUCCESS
+}
+
+enum ToolExecutionStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+  UNKNOWN
+}
+
+enum AgentMemoryStatus {
+  ACTIVE
+  SUPERSEDED
+  INVALIDATED
+}
+
+enum AgentMemoryKind {
+  FACT
+  DECISION
+  CONSTRAINT
+  PROGRESS
+  LESSON
+}
+
+enum AgentCommunicationType {
+  DELEGATION
+  PROGRESS
+  QUESTION
+  ANSWER
+  RESULT
+  CANCEL
+}
+
+enum AgentMessageRole {
+  SYSTEM
+  USER
+  ASSISTANT
+  TOOL
+}
+
+enum AgentMessageKind {
+  INSTRUCTION
+  TEXT
+  TOOL_CALL
+  TOOL_RESULT
+  DELEGATION_RESULT
+}
+
+enum AgentExecutionPhase {
+  PREPARING
+  MODEL
+  TOOL
+  WAITING_CHILDREN
+  FINALIZING
+}
+
+enum AgentExecutionStatus {
+  QUEUED
+  RUNNING
+  WAITING
+  COMPLETED
+  FAILED
+  CANCELLED
+  INTERRUPTED
+}
+
+enum AgentInstanceRole {
+  MAIN
+  SUBAGENT
+}
+
+enum AgentInstanceStatus {
+  ACTIVE
+  IDLE
+  RETIRED
+}
+
+enum AgentTaskStatus {
+  PENDING
+  READY
+  RUNNING
+  WAITING
+  COMPLETED
+  FAILED
+  CANCELLED
 }
