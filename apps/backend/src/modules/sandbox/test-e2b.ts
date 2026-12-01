@@ -1,4 +1,4 @@
-import { generateInstallationToken } from "../../lib/github";
+import { generateInstallationToken } from "../../infra/github/github-client.ts";
 import { executeAgentRun } from "../agent-run/agent-run.execution";
 import { createSandbox, terminateSandbox } from "./sandbox.service";
 

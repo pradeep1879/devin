@@ -1,8 +1,11 @@
 import { Router } from "express";
-import { requireAuth } from "../../middleware/auth.middleware.ts";
+import { requireAuth } from "../../http/middleware/require-user.ts";
+import { conversationRouter } from "../conversations/conversation.routes.ts";
 import { createProjectController, deleteProjectController, getProjectByIdController, getProjectsController, updateProjectController } from "./project.controller.ts";
 
 export const projectRouter = Router();
+
+projectRouter.use("/:projectId/conversations", conversationRouter);
 
 projectRouter.post("/", requireAuth, createProjectController);
 

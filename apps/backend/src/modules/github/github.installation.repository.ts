@@ -1,6 +1,6 @@
 import type { Endpoints } from "@octokit/types";
-import { ApiError } from "../../lib/api-error.ts";
-import { prisma } from "../../lib/prisma.ts";
+import { ApiError } from "../../shared/errors/application-error.ts";
+import { prisma } from "../../infra/database/client.ts";
 
 export type GitHubInstallation =
   Endpoints["GET /app/installations/{installation_id}"]["response"]["data"];

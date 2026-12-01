@@ -1,5 +1,5 @@
 
-import { prisma } from "../../lib/prisma.ts";
+import { prisma } from "../../infra/database/client.ts";
 import type { CreateAgentRunInput } from "./agent-run.validation.ts";
 
 export async function createAgentRun(

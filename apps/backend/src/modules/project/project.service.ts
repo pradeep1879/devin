@@ -1,5 +1,5 @@
-import { prisma } from "../../lib/prisma.ts";
-import { ApiError } from "../../lib/api-error.ts";
+import { prisma } from "../../infra/database/client.ts";
+import { ApiError } from "../../shared/errors/application-error.ts";
 import type {
   CreateProjectInput,
   UpdateProjectInput,

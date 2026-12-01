@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
-import { ApiError } from "../../lib/api-error.ts";
+import { ApiError } from "../../shared/errors/application-error.ts";
 import {
   createProjectSchema,
   updateProjectSchema,

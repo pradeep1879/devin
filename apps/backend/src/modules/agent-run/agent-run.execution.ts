@@ -1,6 +1,6 @@
 import type Sandbox from "e2b";
-import { generateInstallationToken } from "../../lib/github.ts";
-import { prisma } from "../../lib/prisma.ts";
+import { generateInstallationToken } from "../../infra/github/github-client.ts";
+import { prisma } from "../../infra/database/client.ts";
 import { cloneRepository, createSandbox } from "../sandbox/sandbox.service.ts";
 import { startAgentExecution } from "./agent-connection.ts";
 

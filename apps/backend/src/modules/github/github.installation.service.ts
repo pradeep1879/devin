@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { githubApp, getInstallationOctokit } from "../../lib/github.ts";
-import { ApiError } from "../../lib/api-error.ts";
-import { redis } from "../../lib/redis.ts";
+import { githubApp, getInstallationOctokit } from "../../infra/github/github-client.ts";
+import { ApiError } from "../../shared/errors/application-error.ts";
+import { redis } from "../../infra/redis/connection.ts";
 import { env } from "../../config/env.ts";
 import {
   findGitHubInstallation,
@@ -316,3 +316,4 @@ export async function updateKnownInstallationStatus(
   const updated = await setGitHubInstallationStatus(installationId, status);
   return Boolean(updated);
 }
+  

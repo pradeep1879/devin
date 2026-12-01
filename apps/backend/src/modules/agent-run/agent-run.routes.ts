@@ -1,7 +1,7 @@
 import { Router } from "express";
 
 import { createAgentRunController } from "./agent-run.controller.ts";
-import { requireAuth } from "../../middleware/auth.middleware.ts";
+import { requireAuth } from "../../http/middleware/require-user.ts";
 
 const agentRunRouter = Router();
 

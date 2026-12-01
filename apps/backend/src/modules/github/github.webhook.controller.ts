@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { ApiError } from "../../lib/api-error.ts";
+import { ApiError } from "../../shared/errors/application-error.ts";
 import { env } from "../../config/env.ts";
 import {
   listUserGitHubInstallations,

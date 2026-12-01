@@ -1,6 +1,6 @@
 import { Router } from "express";
 import express from "express";
-import { requireAuth } from "../../middleware/auth.middleware.ts";
+import { requireAuth } from "../../http/middleware/require-user.ts";
 import {
   getGitHubInstallationsController,
   getGitHubRepositoriesController,
