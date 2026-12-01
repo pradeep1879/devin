@@ -45,3 +45,35 @@ Set the GitHub App Setup URL to the public backend origin followed by `/api/gith
 The backend exposes authenticated `GET /api/github/install`, `POST /api/github/setup`, `GET /api/github/installations`, and `GET /api/github/repositories` routes, plus the signed `POST /api/github/webhook` receiver. Installation state is stored in Upstash Redis for ten minutes and consumed once. Webhook repository updates reconcile against GitHub's paginated installation API; inaccessible repository rows are retained so existing project references remain valid.
 
 Run the focused integration checks with `bun test` from `apps/backend`. Validate and generate the Prisma client from the repository root with `bun run --filter @repo/db validate` and `bun run --filter @repo/db generate`. Apply the included migration with the normal database migration workflow before serving the installation and repository APIs.
+
+## Conversations and runs
+
+All routes require the existing Better Auth session cookie and check project ownership.
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| POST | `/api/v1/projects/:projectId/conversations` | Create a conversation with `{ "title": "My task" }` |
+| GET | `/api/v1/projects/:projectId/conversations` | List project conversations |
+| GET | `/api/v1/conversations/:conversationId` | Read metadata and message/run counts |
+| GET | `/api/v1/conversations/:conversationId/messages` | Read visible messages, newest first |
+| POST | `/api/v1/conversations/:conversationId/messages` | Save a message and queue a run |
+| GET | `/api/v1/runs/:runId` | Read run status, budgets, counts, and latest root attempt |
+
+Lists accept `limit` (default 20, maximum 100) and `cursor`. Use `pagination.nextCursor` for the next page. Message cursors must belong to the requested conversation. Responses exclude private model history and internal counters; run token budgets and monetary amounts are serialized as strings.
+
+Before submitting the first message, create a versioned `AgentDefinition` with a valid `model`, nonempty `systemPrompt`, and `defaultBudgets` (an empty object uses the server ceilings). Set `MAIN_AGENT_DEFINITION_ID` to its ID, or use the definition name `main` to select its latest version. A conversation keeps its original main agent definition for later turns. Missing configuration returns `503` without saving partial work. The optional `RUN_MAX_*` ceilings are documented in `.env.example`; definition defaults can lower them.
+
+Submit messages with:
+
+```json
+{
+  "clientMessageId": "a-UUID-generated-by-the-client",
+  "text": "Build authentication"
+}
+```
+
+Keep the same `clientMessageId` when retrying the same text. A new submission returns `202`; an accepted retry returns `200` with the original IDs. Reusing the key for different text, submitting new work while a run is active, or submitting to an archived conversation/project returns `409`.
+
+Submission locks the owned conversation and atomically saves the user message, main agent/workspace bootstrap when needed, run, root task, execution, `run.queued` event, and outbox record. The API performs no model calls or sandbox provisioning. The dispatcher and worker must consume the outbox work to advance a queued run.
+
+Run unit checks with `bun test ./test/unit`. The tests in `test/integration/conversation-runs.test.ts` additionally cover real PostgreSQL locking, concurrent retries, rollback, and authenticated HTTP routes. They are skipped unless `RUN_DISPOSABLE_DB_TESTS=1` and both `CONVERSATION_TEST_DATABASE_URL` and `DATABASE_URL` explicitly point to the same disposable database with the Prisma schema installed. Never use the normal development or production database for these tests.
