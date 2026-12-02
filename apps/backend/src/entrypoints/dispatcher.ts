@@ -171,3 +171,56 @@ export function shutdownDispatcher(
 
   return runtime.shutdownPromise;
 }
+
+
+async function runDispatcherProcess(): Promise<void> {
+  let runtime: DispatcherRuntime | undefined;
+  let stopRequested = false;
+  let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const requestStop = () => {
+    stopRequested = true;
+
+    shutdownTimer ??= setTimeout(() => {
+      console.error("Outbox dispatcher shutdown timed out");
+      process.exit(1);
+    }, 30_000);
+
+    runtime?.abortController.abort();
+  };
+
+  process.on("SIGINT", requestStop);
+  process.on("SIGTERM", requestStop);
+
+  try {
+    runtime = await startDispatcher();
+
+    // A signal may have arrived while the connections were opening.
+    if (stopRequested) {
+      runtime.abortController.abort();
+    }
+
+    try {
+      await runtime.loopPromise;
+    } finally {
+      requestStop();
+      await shutdownDispatcher(runtime);
+    }
+  } finally {
+    process.off("SIGINT", requestStop);
+    process.off("SIGTERM", requestStop);
+
+    if (shutdownTimer !== undefined) {
+      clearTimeout(shutdownTimer);
+    }
+  }
+}
+
+if (import.meta.main) {
+  try {
+    await runDispatcherProcess();
+  } catch (error) {
+    console.error("Outbox dispatcher process failed", error);
+    process.exitCode = 1;
+  }
+}
