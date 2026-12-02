@@ -19,6 +19,9 @@ const renewExecutionLeaseSchema = claimAgentExecutionSchema.extend({
               )
 });
 
+const completeAgentExecutionSchema = renewExecutionLeaseSchema.extend({
+  reply: z.string().trim().min(1).max(20_000),
+});
 
 
 export async function claimAgentExecution(input: {
@@ -205,3 +208,6 @@ export async function renewExecutionLease(input: {
     };
   })
 }
+
+
+
