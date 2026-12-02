@@ -8,6 +8,8 @@ export type AgentExecutionData = {
   executionId: string
 }
 
+
+// create a bullmq queue object
 export function createAgentExecutionQueue(
   connection: Redis
 ): Queue<AgentExecutionData>{
@@ -20,7 +22,7 @@ export function createAgentExecutionQueue(
         count: 10_000
       },
       removeOnFail: {
-        age: 7 * 60 * 60 * 60,
+        age: 7 * 60 * 60,
         count: 50_000
       }
     }
@@ -34,6 +36,7 @@ export function createAgentExecutionQueue(
 }
 
 
+// add an execution job to that queue
 export function enqueueAgentExecution(
   queue:Queue<AgentExecutionData>, 
   executionId: string
