@@ -6,7 +6,6 @@ export async function startAgentExecution(payload: {
   task: string;
   sandboxId: string;
 }) {
-  console.log("hi there from strtAGent", env.agentUrl, env.agentSecret)
   const response = await axios.post(
     `${env.agentUrl}/api/execute`,
     payload,
