@@ -14,6 +14,7 @@ export type ClaimedOutboxEvent = {
   lockedUntil: Date;
 }
 
+// temporarily reserve waiting outbox events
 export async function claimOutboxBatch(
  options : {
   batchSize?: number,
@@ -74,7 +75,7 @@ export async function claimOutboxBatch(
 
 }
 
-
+// record that delivery to the queue succeeded
 export async function markOutboxPublished(
   eventId: string,
   lockToken: string,
@@ -111,7 +112,7 @@ export async function markOutboxPublished(
 }
 
 
-
+// record an error and schedule a retry or mark failure
 export async function recordOutboxFailure(
   eventId: string,
   lockToken: string,

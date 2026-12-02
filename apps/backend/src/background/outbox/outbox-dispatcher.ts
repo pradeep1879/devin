@@ -20,6 +20,8 @@ export type DispatchOutboxBatchResult = {
   errors: number;
 };
 
+
+// 	deliver one outbox event
 export async function dispatchOutboxEvent (
   event: ClaimedOutboxEvent, 
   queue: Queue<AgentExecutionData>,
@@ -104,31 +106,22 @@ export async function dispatchOutboxEvent (
 
 
 
-
+// deliver a group of events
 export async function dispatchOutboxBatch(options: {
   queue: Queue<AgentExecutionData>;
   batchSize?: number;
   leaseMs?: number;
   maxAttempts?: number;
 }): Promise<DispatchOutboxBatchResult> {
-  const parsed = z
-    .object({
+  const parsed = z.object({
       batchSize: z.number().int().min(1).max(10).default(10),
-      leaseMs: z
-        .number()
-        .int()
-        .min(10_000)
-        .max(300_000)
-        .default(60_000),
+      leaseMs: z.number().int().min(10_000).max(300_000).default(60_000),
       maxAttempts: z.number().int().min(1).max(100).default(10),
     })
     .safeParse(options);
 
   if (!parsed.success) {
-    throw new ApiError(
-      400,
-      parsed.error.issues[0]?.message ?? "Invalid batch options",
-    );
+    throw new ApiError(400, parsed.error.issues[0]?.message ?? "Invalid batch options");
   }
 
   const { batchSize, leaseMs, maxAttempts } = parsed.data;
