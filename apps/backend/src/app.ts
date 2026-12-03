@@ -9,6 +9,7 @@ import agentRunRouter from "./modules/agent-run/agent-run.routes.ts";
 import { errorMiddleware } from "./http/middleware/error-handler.ts";
 import { conversationDetailsRouter } from "./modules/conversations/conversation.routes.ts";
 import { runRouter } from "./modules/runs/run.routes.ts";
+import { internalRouter } from "./http/internal-router.ts";
 
 export const app = express();
 app.disable("x-powered-by");
@@ -22,6 +23,7 @@ app.use("/api/github", githubWebhookRouter);
 
 app.use(express.json({ limit: "1mb" }));
 
+app.use("/api/v1/internal", internalRouter);
 app.use("/api/v1/auth", authApiRouter);
 app.use("/api/v1/projects", projectRouter);
 app.use("/api/v1/conversations", conversationDetailsRouter);
