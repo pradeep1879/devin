@@ -75,7 +75,7 @@ async function executeTool(
 ) {
   switch (toolName) {
     case "bash": {
-      console.log("Arguments to run", args)
+      console.log("Arguments to  run", args)
       return await executeBash(sandbox, args);
     }
 

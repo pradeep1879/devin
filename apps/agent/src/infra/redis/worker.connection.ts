@@ -1,10 +1,12 @@
+import "dotenv/config"
 import Redis from "ioredis";
+
 
 export async function createWorkerRedisConnection(
   redisUrl = process.env.QUEUE_REDIS_URL
 ): Promise<Redis>{
   const url = redisUrl?.trim();
-
+  console.log("QUEUE_REDIS_URL set:", Boolean(process.env.QUEUE_REDIS_URL?.trim()));
   if(!url){
     throw new Error("QUEUE_REDIS_URL is required for the agent worker");
   }
