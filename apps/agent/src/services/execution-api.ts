@@ -1,0 +1,87 @@
+import axios, { type AxiosResponse } from "axios";
+
+type ExecutionLeaseBody = {
+  workerId: string;
+  leaseToken: string;
+};
+
+type ExecutionApiRequest = {
+  executionId: string;
+  signal?: AbortSignal;
+} & (
+  | { action: "claim"; body: { workerId: string } }
+  | { action: "heartbeat"; body: ExecutionLeaseBody }
+  | { action: "complete"; body: ExecutionLeaseBody & { reply: string } }
+  | {
+      action: "fail";
+      body: ExecutionLeaseBody & {
+        errorCode: "EXECUTION_FAILED" | "EXECUTION_TIMEOUT";
+      };
+    }
+);
+
+export async function callExecutionApi<TResult>(
+  request: ExecutionApiRequest,
+  parseData: (data: unknown) => TResult,
+): Promise<TResult> {
+  const backendUrl = process.env.BACKEND_URL?.trim();
+  const agentSecret = process.env.AGENT_SECRET?.trim();
+
+  if (!backendUrl || !agentSecret) {
+    throw new Error("BACKEND_URL and AGENT_SECRET are required for the agent worker");
+  }
+
+  const executionId = encodeURIComponent(request.executionId);
+  const url = new URL(`/api/v1/internal/executions/${executionId}/${request.action}`,
+    backendUrl,
+  );
+
+  // bound each call and let the worker cancel it when needed.
+  const timeout = AbortSignal.timeout(5_000);
+  const signal = request.signal
+    ? AbortSignal.any([request.signal, timeout])
+    : timeout;
+
+  let response: AxiosResponse<unknown>;
+
+try {
+  response = await axios.post<unknown>(url.toString(), request.body, {
+    headers: {
+      authorization: `Bearer ${agentSecret}`,
+      "content-type": "application/json",
+    },
+    signal,
+    maxRedirects: 0, // Keep the worker token on the intended endpoint.
+    validateStatus: () => true, // Handle all HTTP statuses below.
+  });
+} catch (error) {
+  if (signal.aborted) {
+    throw signal.reason;
+  }
+
+  // xios errors can contain request headers, so keep only the error code.
+  const code = axios.isAxiosError(error) ? error.code : undefined;
+  throw Object.assign(
+    new Error(`Execution ${request.action} request failed before receiving a response`),
+    { code },
+  );
+}
+
+if (response.status < 200 || response.status >= 300) {
+  throw Object.assign(
+    new Error(`Execution ${request.action} request failed (${response.status})`),
+    { statusCode: response.status },
+  );
+}
+
+// axios already parses the JSON body.
+const payload = response.data;
+
+  // all four internal routes wrap their result in the same way.
+  if(typeof payload !== "object" || payload === null || !("success" in payload) || payload.success !== true ||!("data" in payload)){
+    throw new Error(`Invalid response from execution ${request.action} endpoint`);
+  }
+
+  // each caller checks the fields its route returns.
+  return parseData(payload.data);
+}
