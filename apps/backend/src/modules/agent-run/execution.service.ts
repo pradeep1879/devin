@@ -1,27 +1,8 @@
-import z from "zod";
 import { ApiError } from "../../shared/errors/application-error";
 import { prisma } from "../../infra/database/client";
-
-
-const EXECUTION_LEASE_MS=60_000;
-
-const claimAgentExecutionSchema = z.object({
-  executionId: z.string().uuid("Invalid executionId"),
-  workerId: z.string().trim().min(1).max(128),
-});
-
-const renewExecutionLeaseSchema = claimAgentExecutionSchema.extend({
-  // the worker gets a string over JSON, but the database stores a BigInt.
-  leaseToken: z.string().regex(/^[1-9]\d{0,18}$/, "Invalid lease token").
-              transform((token) => BigInt(token)) // convert the validation JSON string.
-              .pipe(
-                z.bigint().max(9_223_372_036_854_775_807n, "Invalid lease token")
-              )
-});
-
-const completeAgentExecutionSchema = renewExecutionLeaseSchema.extend({
-  reply: z.string().trim().min(1).max(20_000),
-});
+import { claimAgentExecutionSchema, completeAgentExecutionSchema,
+   EXECUTION_LEASE_MS, executionFailureMessages, failAgentExecutionSchema, 
+   renewExecutionLeaseSchema } from "./execution.validation";
 
 
 export async function claimAgentExecution(input: {
@@ -31,10 +12,7 @@ export async function claimAgentExecution(input: {
   const parsed = claimAgentExecutionSchema.safeParse(input);
 
   if (!parsed.success) {
-    throw new ApiError(
-      400,
-      parsed.error.issues[0]?.message ?? "Invalid execution claim",
-    );
+    throw new ApiError(400, parsed.error.issues[0]?.message ?? "Invalid execution claim");
   }
 
   const { executionId, workerId } = parsed.data;
@@ -43,9 +21,7 @@ export async function claimAgentExecution(input: {
   return prisma.$transaction(async (tx) => {
     // bullMQ gives us an execution ID. Find its chat and take the same
     // lock that createRunForMessage uses.
-    const [conversation] = await tx.$queryRaw<
-      Array<{ id: string; activeRunId: string | null }>
-    >`
+    const [conversation] = await tx.$queryRaw<Array<{ id: string; activeRunId: string | null }>>`
       SELECT c."id", c."activeRunId"
       FROM "Conversation" AS c
       INNER JOIN "AgentExecution" AS e ON e."conversationId" = c."id"
@@ -64,7 +40,7 @@ export async function claimAgentExecution(input: {
 
     // start the lease clock after waiting for the lock.
     const [clock] = await tx.$queryRaw<Array<{ now: Date }>>`
-      SELECT statement_timestamp() AS "now"
+      SELECT statement_timestamp() AT TIME ZONE 'UTC' AS "now"
     `;
 
     if (!clock) {
@@ -210,4 +186,303 @@ export async function renewExecutionLease(input: {
 }
 
 
+export async function completeAgentExecution(input: {
+  executionId: string;
+  workerId: string;
+  leaseToken: string;
+  reply: string;
+}) {
+  const parsed = completeAgentExecutionSchema.safeParse(input);
 
+  if (!parsed.success) {
+    throw new ApiError(400, parsed.error.issues[0]?.message ?? "Invalid execution completion");
+  }
+
+  const { executionId, workerId, leaseToken, reply } = parsed.data;
+  const leaseLost = { completed: false as const, reason: "LEASE_LOST" as const };
+
+  return prisma.$transaction(async (tx) => {
+    // use the same lock as message submission before clearing the active run.
+    const [conversation] = await tx.$queryRaw<Array<{ id: string; activeRunId: string | null }>>`
+      SELECT c."id", c."activeRunId"
+      FROM "Conversation" AS c
+      INNER JOIN "AgentExecution" AS e ON e."conversationId" = c."id"
+      WHERE e."id" = ${executionId}
+      FOR UPDATE OF c
+    `;
+
+    if (!conversation) {
+      throw new ApiError(404, "Execution not found");
+    }
+
+    // lock the exact claim so renewal and completion update it one at a time.
+    const [execution] = await tx.$queryRaw<Array<{runId: string; taskId: string; agentInstanceId: string; status: string; finalMessageId: string | null}>>`
+      SELECT
+        e."runId", e."taskId", e."agentInstanceId", e."status",
+        r."finalMessageId"
+      FROM "AgentExecution" AS e
+      INNER JOIN "AgentRun" AS r ON r."id" = e."runId"
+      WHERE e."id" = ${executionId}
+        AND e."parentExecutionId" IS NULL
+        AND e."workerId" = ${workerId}
+        AND e."leaseToken" = ${leaseToken}
+      FOR UPDATE OF e
+    `;
+
+    if (!execution) {
+      return leaseLost;
+    }
+
+    // a retry after a lost HTTP response gets the original reply ID.
+    if (execution.status === "COMPLETED" && execution.finalMessageId) {
+      return {
+        completed: true as const,
+        runId: execution.runId,
+        finalMessageId: execution.finalMessageId,
+        replayed: true,
+      };
+    }
+
+    // protect a newer run from an old worker's completion request.
+    if (conversation.activeRunId !== execution.runId) {
+      return leaseLost;
+    }
+
+    // check expiry after both locks are held, just like lease renewal.
+    const [finished] = await tx.$queryRaw<Array<{ finishedAt: Date }>>`
+      WITH completion AS (
+        SELECT statement_timestamp() AT TIME ZONE 'UTC' AS "now"
+      )
+      UPDATE "AgentExecution" AS e
+      SET
+        "status" = 'COMPLETED',
+        "phase" = 'FINALIZING',
+        "finishedAt" = completion."now",
+        "leaseExpiresAt" = NULL,
+        "updatedAt" = completion."now"
+      FROM completion, "AgentRun" AS r, "AgentTask" AS t
+      WHERE e."id" = ${executionId}
+        AND e."status" = 'RUNNING'
+        AND e."leaseExpiresAt" > completion."now"
+        AND r."id" = e."runId"
+        AND r."status" = 'RUNNING'
+        AND r."cancelRequestedAt" IS NULL
+        AND t."id" = e."taskId"
+        AND t."status" = 'RUNNING'
+        AND t."parentTaskId" IS NULL
+      RETURNING e."finishedAt"
+    `;
+
+    if (!finished) {
+      return leaseLost;
+    }
+
+    // save the reply where the existing conversation messages API can read it.
+    const message = await tx.chatMessage.create({
+      data: {
+        conversationId: conversation.id,
+        runId: execution.runId,
+        role: "ASSISTANT",
+        status: "COMPLETED",
+        content: { type: "text", text: reply },
+      },
+      select: { id: true },
+    });
+
+    await tx.agentTask.update({
+      where: { id: execution.taskId, status: "RUNNING" },
+      data: { status: "COMPLETED", finishedAt: finished.finishedAt },
+    });
+
+    await tx.agentRun.update({
+      where: {
+        id: execution.runId,
+        status: "RUNNING",
+        cancelRequestedAt: null,
+      },
+      data: {
+        status: "COMPLETED",
+        finishedAt: finished.finishedAt,
+        finalMessageId: message.id,
+      },
+    });
+
+    // free this chat for the next turn and reserve its completion event number.
+    const { nextEventSequence } = await tx.conversation.update({
+      where: { id: conversation.id, activeRunId: execution.runId },
+      data: {
+        activeRunId: null,
+        nextEventSequence: { increment: 1 },
+      },
+      select: { nextEventSequence: true },
+    });
+
+    await tx.runEvent.create({
+      data: {
+        conversationId: conversation.id,
+        runId: execution.runId,
+        agentInstanceId: execution.agentInstanceId,
+        executionId,
+        sequence: nextEventSequence - 1n,
+        sourceEventId: `run.completed:${execution.runId}`,
+        type: "run.completed",
+        visibility: "USER",
+        payload: { status: "COMPLETED", finalMessageId: message.id },
+      },
+    });
+
+    return {
+      completed: true as const,
+      runId: execution.runId,
+      finalMessageId: message.id,
+      replayed: false,
+    };
+  });
+}
+
+
+export async function failAgentExecution(input: {
+  executionId: string;
+  workerId: string;
+  leaseToken: string;
+  errorCode: keyof typeof executionFailureMessages;
+}) {
+  const parsed = failAgentExecutionSchema.safeParse(input);
+
+  if (!parsed.success) {
+    throw new ApiError(400, parsed.error.issues[0]?.message ?? "Invalid execution failure");
+  }
+
+  const { executionId, workerId, leaseToken, errorCode } = parsed.data;
+  const leaseLost = { failed: false as const, reason: "LEASE_LOST" as const };
+
+  // the run API exposes this message, so use text safe to show in the UI.
+  const errorMessage = executionFailureMessages[errorCode];
+
+  return prisma.$transaction(async (tx) => {
+    // take the conversation lock first, just like claim and completion.
+    const [conversation] = await tx.$queryRaw<Array<{ id: string; activeRunId: string | null }>>`
+      SELECT c."id", c."activeRunId"
+      FROM "Conversation" AS c
+      INNER JOIN "AgentExecution" AS e ON e."conversationId" = c."id"
+      WHERE e."id" = ${executionId}
+      FOR UPDATE OF c
+    `;
+
+    if (!conversation) {
+      throw new ApiError(404, "Execution not found");
+    }
+
+    // match the exact worker claim and lock it against a heartbeat.
+    const [execution] = await tx.$queryRaw<Array<{ runId: string; taskId: string; agentInstanceId: string; status: string; errorCode: string | null;}>>`
+      SELECT "runId", "taskId", "agentInstanceId", "status", "errorCode"
+      FROM "AgentExecution"
+      WHERE "id" = ${executionId}
+        AND "parentExecutionId" IS NULL
+        AND "workerId" = ${workerId}
+        AND "leaseToken" = ${leaseToken}
+      FOR UPDATE
+    `;
+
+    if (!execution) {
+      return leaseLost;
+    }
+
+    // A retry after a lost response returns the failure already saved.
+    if (execution.status === "FAILED" && execution.errorCode) {
+      return {
+        failed: true as const,
+        runId: execution.runId,
+        errorCode: execution.errorCode,
+        replayed: true,
+      };
+    }
+
+    // An old worker must never clear a newer run.
+    if (conversation.activeRunId !== execution.runId) {
+      return leaseLost;
+    }
+
+    // check expiry after waiting for the locks.
+    const [finished] = await tx.$queryRaw<Array<{ finishedAt: Date }>>`
+      WITH failure AS (
+        SELECT statement_timestamp() AT TIME ZONE 'UTC' AS "now"
+      )
+      UPDATE "AgentExecution" AS e
+      SET
+        "status" = 'FAILED',
+        "phase" = 'FINALIZING',
+        "finishedAt" = failure."now",
+        "leaseExpiresAt" = NULL,
+        "errorCode" = ${errorCode},
+        "errorMessage" = ${errorMessage},
+        "updatedAt" = failure."now"
+      FROM failure, "AgentRun" AS r, "AgentTask" AS t
+      WHERE e."id" = ${executionId}
+        AND e."status" = 'RUNNING'
+        AND e."leaseExpiresAt" > failure."now"
+        AND r."id" = e."runId"
+        AND r."status" = 'RUNNING'
+        AND r."cancelRequestedAt" IS NULL
+        AND t."id" = e."taskId"
+        AND t."status" = 'RUNNING'
+        AND t."parentTaskId" IS NULL
+      RETURNING e."finishedAt"
+    `;
+
+    if (!finished) {
+      return leaseLost;
+    }
+
+    await tx.agentTask.update({
+      where: { id: execution.taskId, status: "RUNNING" },
+      data: { status: "FAILED", finishedAt: finished.finishedAt },
+    });
+
+    // GET run can now show the final state and the user-facing error.
+    await tx.agentRun.update({
+      where: {
+        id: execution.runId,
+        status: "RUNNING",
+        cancelRequestedAt: null,
+      },
+      data: {
+        status: "FAILED",
+        finishedAt: finished.finishedAt,
+        errorCode,
+        errorMessage,
+      },
+    });
+
+    // free the conversation for its next turn and number the event.
+    const { nextEventSequence } = await tx.conversation.update({
+      where: { id: conversation.id, activeRunId: execution.runId },
+      data: {
+        activeRunId: null,
+        nextEventSequence: { increment: 1 },
+      },
+      select: { nextEventSequence: true },
+    });
+
+    await tx.runEvent.create({
+      data: {
+        conversationId: conversation.id,
+        runId: execution.runId,
+        agentInstanceId: execution.agentInstanceId,
+        executionId,
+        sequence: nextEventSequence - 1n,
+        sourceEventId: `run.failed:${execution.runId}`,
+        type: "run.failed",
+        visibility: "USER",
+        payload: { status: "FAILED", errorCode, errorMessage },
+      },
+    });
+
+    return {
+      failed: true as const,
+      runId: execution.runId,
+      errorCode,
+      replayed: false,
+    };
+  });
+}
