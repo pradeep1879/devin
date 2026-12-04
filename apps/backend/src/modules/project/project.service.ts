@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { prisma } from "../../infra/database/client.ts";
 import { ApiError } from "../../shared/errors/application-error.ts";
 import type {
   CreateProjectInput,
   UpdateProjectInput,
 } from "./project.validation.ts";
+import { importProjectRepository } from "../../infra/git/project-git.repository.ts";
 
 export async function createProject(userId: string, input: CreateProjectInput) {
   const repository = await prisma.githubRepository.findFirst({
@@ -15,24 +17,49 @@ export async function createProject(userId: string, input: CreateProjectInput) {
         status: "ACTIVE",
       },
     },
+    select: {
+      id: true,
+      cloneUrl: true,
+      defaultBranch: true,
+      installation: {
+        select: { installationId: true },
+      },
+    },
   });
 
   if (!repository) {
     throw new ApiError(404, "GitHub repository not found or not accessible");
   }
 
-  const project = await prisma.project.create({
+  const githubBranch = input.githubBranch ?? repository.defaultBranch;
+
+  if (!githubBranch) {
+    throw new ApiError(400, "Select a GitHub branch to import");
+  }
+
+  // pick the id now so git and postgres use the same project id.
+  const projectId = randomUUID();
+
+  const { commitSha } = await importProjectRepository({
+    projectId,
+    cloneUrl: repository.cloneUrl,
+    branch: githubBranch,
+    installationId: repository.installation.installationId,
+  });
+
+
+  return prisma.project.create({
     data: {
+      id: projectId,
       name: input.name,
       description: input.description,
       source: "GITHUB",
       userId,
       githubRepositoryId: repository.id,
-      githubBranch: input.githubBranch ?? repository.defaultBranch,
+      githubBranch,
+      currentCommit: commitSha,
     },
   });
-
-  return project;
 }
 
 export async function getProjects(userId: string) {
