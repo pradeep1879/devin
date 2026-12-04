@@ -1,6 +1,10 @@
 import { prisma } from "../../infra/database/client.ts";
 import { ApiError } from "../../shared/errors/application-error.ts";
-import { getRunConfiguration, resolveRunBudgets } from "./run.policy.ts";
+import {
+  getRunConfiguration,
+  resolveExecutionStartRevision,
+  resolveRunBudgets,
+} from "./run.policy.ts";
 import { runSelect, serializeRun } from "./run.repository.ts";
 import type { RunConfiguration, SubmitMessageInput } from "./run.types.ts";
 
@@ -141,7 +145,7 @@ export async function createRunForMessage(
           id: true,
           projectId: true,
           status: true,
-          project: { select: { archivedAt: true } },
+          project: { select: { archivedAt: true, source: true } },
         },
       });
       if (!conversation) {
@@ -224,14 +228,45 @@ export async function createRunForMessage(
         });
       }
 
+      const workspaceSelect = {
+        id: true,
+        ownerAgentId: true,
+        baseCommitSha: true,
+        currentRevisionId: true,
+        currentRevision: {
+          select: {
+            workspaceId: true,
+            commitSha: true,
+          },
+        },
+      } as const;
+      const usesGitWorkspace = conversation.project.source === "GITHUB";
+
       let workspace = await tx.workspace.findFirst({
         where: { conversationId, kind: "PRIMARY" },
-        select: { id: true },
+        select: workspaceSelect,
       });
       if (!workspace) {
+        // github chats get their workspace and branch when the chat is created.
+        if (usesGitWorkspace) {
+          throw new ApiError(409, "This conversation has no initialized Git workspace");
+        }
+
         workspace = await tx.workspace.create({
           data: { conversationId, ownerAgentId: mainAgent.id, kind: "PRIMARY" },
-          select: { id: true },
+          select: workspaceSelect,
+        });
+      }
+
+      const workspaceStart = usesGitWorkspace
+        ? resolveExecutionStartRevision(workspace)
+        : null;
+
+      // the chat can have a workspace before it has a main agent.
+      if (workspace.ownerAgentId === null) {
+        await tx.workspace.update({
+          where: { id: workspace.id },
+          data: { ownerAgentId: mainAgent.id },
         });
       }
 
@@ -283,6 +318,8 @@ export async function createRunForMessage(
             allowedTools: definition.allowedTools,
             canDelegate: definition.canDelegate,
             budgets: { ...budgets, maxTokens: budgets.maxTokens.toString() },
+            // keep the starting commit so the worker restores the right code.
+            ...(workspaceStart ? { workspaceStart } : {}),
           },
         },
         select: { id: true },
