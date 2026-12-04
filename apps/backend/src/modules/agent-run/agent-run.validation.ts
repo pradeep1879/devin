@@ -1,6 +1,12 @@
 import { z } from "zod";
+import {
+  conversationIdSchema,
+  submitMessageSchema,
+} from "../conversations/conversation.validation.ts";
 
 export const createAgentRunSchema = z.object({
+  conversationId: conversationIdSchema,
+  clientMessageId: submitMessageSchema.shape.clientMessageId,
   task: z
     .string()
     .trim()

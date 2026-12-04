@@ -1,5 +1,6 @@
-
 import { prisma } from "../../infra/database/client.ts";
+import { ApiError } from "../../shared/errors/application-error.ts";
+import { createRunForMessage } from "../runs/run.service.ts";
 import type { CreateAgentRunInput } from "./agent-run.validation.ts";
 
 export async function createAgentRun(
@@ -7,28 +8,23 @@ export async function createAgentRun(
   projectId: string,
   input: CreateAgentRunInput,
 ) {
-  // Verify project ownership
-  const project = await prisma.project.findFirst({
+  const conversation = await prisma.conversation.findFirst({
     where: {
-      id: projectId,
-      userId,
+      id: input.conversationId,
+      projectId,
+      project: { userId },
     },
+    select: { id: true },
   });
 
-  if (!project) {
-    throw new Error("Project not found");
+  if (!conversation) {
+    throw new ApiError(404, "Conversation not found in this project");
   }
 
-  // Create AgentRun
-  const agentRun = await prisma.agentRun.create({
-    data: {
-      task: input.task,
-      projectId: project.id,
-      status: "QUEUED",
-    },
+  return createRunForMessage(userId, conversation.id, {
+    text: input.task,
+    clientMessageId: input.clientMessageId,
   });
-
-  return agentRun;
 }
 
 
