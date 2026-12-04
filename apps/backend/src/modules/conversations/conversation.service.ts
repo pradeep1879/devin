@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { prisma } from "../../infra/database/client.ts";
 import { ApiError } from "../../shared/errors/application-error.ts";
 import { messageSelect } from "../runs/run.service.ts";
+import { initializeConversationBranch } from "../../infra/git/project-git.repository.ts";
 
 export { createRunForMessage as submitConversationMessage } from "../runs/run.service.ts";
 
@@ -49,12 +51,51 @@ export async function createConversation(
   input: CreateConversationInput,
   database: ConversationDatabase = prisma,
 ) {
-  const project = await requireOwnedProject(userId, projectId, database);
+  const project = await database.project.findFirst({
+    where: { id: projectId, userId },
+    select: { id: true, source: true, currentCommit: true },
+  });
 
+  if (!project) {
+    throw new ApiError(404, "Project not found");
+  }
+
+  // keep the existing path for projects without a github repo.
+  if (project.source !== "GITHUB") {
+    return database.conversation.create({
+      data: { projectId: project.id, title: input.title },
+      select: conversationSelect,
+    });
+  }
+
+  const baseCommitSha = project.currentCommit;
+
+  if (!baseCommitSha) {
+    throw new ApiError(409, "Import the project repository before starting a conversation");
+  }
+
+  // use the same id for the git branch and the conversation row.
+  const conversationId = randomUUID();
+
+  await initializeConversationBranch({
+    projectId: project.id,
+    conversationId,
+    baseCommitSha,
+  });
+
+  // save the chat and its pinned workspace together once the branch exists.
   return database.conversation.create({
     data: {
+      id: conversationId,
       projectId: project.id,
       title: input.title,
+      workspaces: {
+        create: {
+          kind: "PRIMARY",
+          status: "READY",
+          baseCommitSha,
+        },
+      },
     },
     select: conversationSelect,
   });
