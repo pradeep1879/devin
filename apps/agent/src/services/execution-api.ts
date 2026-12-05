@@ -5,6 +5,11 @@ type ExecutionLeaseBody = {
   leaseToken: string;
 };
 
+type SandboxSessionBody = ExecutionLeaseBody & {
+  sandboxSessionId: string;
+  workspaceLeaseToken: string;
+};
+
 type ExecutionApiRequest = {
   executionId: string;
   signal?: AbortSignal;
@@ -18,7 +23,19 @@ type ExecutionApiRequest = {
         errorCode: "EXECUTION_FAILED" | "EXECUTION_TIMEOUT";
       };
     }
+  | { action: "sandbox/prepare"; body: ExecutionLeaseBody }
+  | { action: "sandbox/checkpoint" | "sandbox/stop"; body: SandboxSessionBody }
 );
+
+const EXECUTION_API_TIMEOUT_MS = {
+  claim: 5_000,
+  heartbeat: 5_000,
+  complete: 5_000,
+  fail: 5_000,
+  "sandbox/prepare": 8 * 60_000,
+  "sandbox/checkpoint": 7 * 60_000,
+  "sandbox/stop": 60_000,
+} satisfies Record<ExecutionApiRequest["action"], number>;
 
 export async function callExecutionApi<TResult>(
   request: ExecutionApiRequest,
@@ -32,56 +49,60 @@ export async function callExecutionApi<TResult>(
   }
 
   const executionId = encodeURIComponent(request.executionId);
-  const url = new URL(`/api/v1/internal/executions/${executionId}/${request.action}`,
+  const url = new URL(
+    `/api/v1/internal/executions/${executionId}/${request.action}`,
     backendUrl,
   );
 
-  // bound each call and let the worker cancel it when needed.
-  const timeout = AbortSignal.timeout(5_000);
+  // either the deadline or the worker can cancel this call.
+  const timeout = AbortSignal.timeout(EXECUTION_API_TIMEOUT_MS[request.action]);
   const signal = request.signal
     ? AbortSignal.any([request.signal, timeout])
     : timeout;
 
   let response: AxiosResponse<unknown>;
 
-try {
-  response = await axios.post<unknown>(url.toString(), request.body, {
-    headers: {
-      authorization: `Bearer ${agentSecret}`,
-      "content-type": "application/json",
-    },
-    signal,
-    maxRedirects: 0, // Keep the worker token on the intended endpoint.
-    validateStatus: () => true, // Handle all HTTP statuses below.
-  });
-} catch (error) {
-  if (signal.aborted) {
-    throw signal.reason;
+  try {
+    response = await axios.post<unknown>(url.toString(), request.body, {
+      headers: {
+        authorization: `Bearer ${agentSecret}`,
+        "content-type": "application/json",
+      },
+      signal,
+      maxRedirects: 0, // keep the worker token on the intended endpoint.
+      validateStatus: () => true,
+    });
+  } catch (error) {
+    if (signal.aborted) {
+      throw signal.reason;
+    }
+
+    // axios errors can include request headers.
+    const code = axios.isAxiosError(error) ? error.code : undefined;
+    throw Object.assign(
+      new Error(`Execution ${request.action} request failed before receiving a response`),
+      { code },
+    );
   }
 
-  // xios errors can contain request headers, so keep only the error code.
-  const code = axios.isAxiosError(error) ? error.code : undefined;
-  throw Object.assign(
-    new Error(`Execution ${request.action} request failed before receiving a response`),
-    { code },
-  );
-}
+  if (response.status < 200 || response.status >= 300) {
+    throw Object.assign(
+      new Error(`Execution ${request.action} request failed (${response.status})`),
+      { statusCode: response.status },
+    );
+  }
 
-if (response.status < 200 || response.status >= 300) {
-  throw Object.assign(
-    new Error(`Execution ${request.action} request failed (${response.status})`),
-    { statusCode: response.status },
-  );
-}
-
-// axios already parses the JSON body.
-const payload = response.data;
-
-  // all four internal routes wrap their result in the same way.
-  if(typeof payload !== "object" || payload === null || !("success" in payload) || payload.success !== true ||!("data" in payload)){
+  const payload = response.data;
+  if (
+    typeof payload !== "object" ||
+    payload === null ||
+    !("success" in payload) ||
+    payload.success !== true ||
+    !("data" in payload)
+  ) {
     throw new Error(`Invalid response from execution ${request.action} endpoint`);
   }
 
-  // each caller checks the fields its route returns.
+  // each caller checks the data it expects from its route.
   return parseData(payload.data);
 }
