@@ -82,6 +82,7 @@ export const env = {
   agentSecret: required("AGENT_SECRET"),
 
   redisUrl: required("QUEUE_REDIS_URL"),
+  projectGitStorageDir :required("PROJECT_GIT_STORAGE_DIR"),
 
   // Keep the exact configured bytes: whitespace can be part of a webhook secret.
   githubWebhookSecret: requiredExact("GITHUB_WEBHOOK_SECRET"),
