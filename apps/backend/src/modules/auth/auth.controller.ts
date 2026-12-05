@@ -7,7 +7,7 @@ export async function getSession(request: Request, response: Response) {
   response.json(session);
 }
 
-export function getCurrentUser(_request: Request, response: Response) {
+export function getCurrentUser(request: Request, response: Response) {
   const session = response.locals.authSession;
   if (!session) {
     response.status(401).json({ success: false, message: "Authentication required" });
