@@ -3,8 +3,8 @@ import { bash } from "../tools/bash";
 import { agentLoop } from "../agent-loop";
 import { collectGitChanges } from "./git-changes.service";
 
-export async function connectToSandbox(sandboxId: string) {
-  const sandbox = await Sandbox.connect(sandboxId);
+export async function connectToSandbox(sandboxId: string, signal?: AbortSignal) {
+  const sandbox = await Sandbox.connect(sandboxId, {signal, requestTimeoutMs: 15_000 });
 
   return sandbox;
 }
