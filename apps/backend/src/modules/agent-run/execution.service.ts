@@ -133,56 +133,96 @@ export async function claimAgentExecution(input: {
 }
 
 
-export async function renewExecutionLease(input: {
+export async function renewExecutionLease(input: {  
   executionId: string;
   workerId: string;
   leaseToken: string;
-}){
+}) {
   const parsed = renewExecutionLeaseSchema.safeParse(input);
 
   if (!parsed.success) {
-    throw new ApiError(400, parsed.error.issues[0]?.message ?? "Invalid execution heartbeat");
+    throw new ApiError(
+      400,
+      parsed.error.issues[0]?.message ?? "Invalid execution heartbeat",
+    );
   }
 
   const { executionId, workerId, leaseToken } = parsed.data;
+  const leaseLost = { renewed: false as const, reason: "LEASE_LOST" as const };
 
   return prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`
-      SELECT "id" 
+    // take the locks in the same order as acquire and save.
+    const [execution] = await tx.$queryRaw<Array<{ workspaceId: string | null; leaseExpiresAt: Date | null; }>>`
+      SELECT "workspaceId", "leaseExpiresAt"
       FROM "AgentExecution"
       WHERE "id" = ${executionId}
+        AND "status" = 'RUNNING'
+        AND "workerId" = ${workerId}
+        AND "leaseToken" = ${leaseToken}
       FOR UPDATE
     `;
 
-     // use one database timestamp for both the check and the new expiry.
-    const [lease] = await tx.$queryRaw<Array<{ leaseExpiresAt: Date }>>`
-      WITH heartbeat AS (
-        SELECT statement_timestamp() AT TIME ZONE 'UTC' AS "now"
-      )
-      UPDATE "AgentExecution" AS e
-      SET
-        "heartbeatAt" = heartbeat."now",
-        "leaseExpiresAt" =
-          heartbeat."now" + (${EXECUTION_LEASE_MS}::int * INTERVAL '1 millisecond'),
-        "updatedAt" = heartbeat."now"
-      FROM heartbeat
-      WHERE e."id" = ${executionId}
-        AND e."status" = 'RUNNING'
-        AND e."workerId" = ${workerId}
-        AND e."leaseToken" = ${leaseToken}
-        AND e."leaseExpiresAt" > heartbeat."now"
-      RETURNING e."leaseExpiresAt"
+    if (!execution?.leaseExpiresAt) {
+      return leaseLost;
+    }
+
+    // the workspace lease exists only between acquire and release.
+    const [workspaceLease] = execution.workspaceId
+      ? await tx.$queryRaw<Array<{ id: string; writeLeaseExpiresAt: Date | null }>>`
+          SELECT "id", "writeLeaseExpiresAt"
+          FROM "Workspace"
+          WHERE "id" = ${execution.workspaceId}
+            AND "activeWriterExecutionId" = ${executionId}
+          FOR UPDATE
+        `
+      : [];
+
+    // count the time spent waiting for either lock.
+    const [clock] = await tx.$queryRaw<Array<{ now: Date }>>`
+      SELECT statement_timestamp() AT TIME ZONE 'UTC' AS "now"
     `;
 
-    if (!lease) {
-      return { renewed: false as const, reason: "LEASE_LOST" as const };
+    if (!clock) {
+      throw new Error("Could not read the database clock");
+    }
+
+    const now = clock.now;
+
+    if (execution.leaseExpiresAt <= now) {
+      return leaseLost;
+    }
+
+    // an expired workspace lease needs cleanup before another grant.
+    if (
+      workspaceLease &&
+      (!workspaceLease.writeLeaseExpiresAt ||
+        workspaceLease.writeLeaseExpiresAt <= now)
+    ) {
+      return leaseLost;
+    }
+
+    const leaseExpiresAt = new Date(now.getTime() + EXECUTION_LEASE_MS);
+
+    await tx.agentExecution.update({
+      where: { id: executionId },
+      data: { heartbeatAt: now, leaseExpiresAt, updatedAt: now },
+      select: { id: true },
+    });
+
+    if (workspaceLease) {
+      // move the deadline and keep the token from acquire.
+      await tx.workspace.update({
+        where: { id: workspaceLease.id },
+        data: { writeLeaseExpiresAt: leaseExpiresAt },
+        select: { id: true },
+      });
     }
 
     return {
       renewed: true as const,
-      leaseExpiresAt: lease.leaseExpiresAt.toISOString(),
+      leaseExpiresAt: leaseExpiresAt.toISOString(),
     };
-  })
+  });
 }
 
 
