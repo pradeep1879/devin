@@ -65,7 +65,13 @@ export async function processExecutionJob(
     }
 
     heartbeat.signal.throwIfAborted();
-    const reply = await runExecution(runnerInput);
+    const reply = await runExecution({
+      ...runnerInput,
+      sandbox: {
+        providerSandboxId: prepared.providerSandboxId,
+        workingDirectory: prepared.workingDirectory
+      }
+    });
     heartbeat.signal.throwIfAborted();
 
     const sessionBody = {
