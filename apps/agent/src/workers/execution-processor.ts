@@ -1,58 +1,28 @@
-import { callExecutionApi } from "../services/execution-api";
-import z from "zod";
-import { runExecution } from "../services/execution-runner";
-import { startExecutionHeartbeat } from "../services/execution-heartbeat";
+import { z } from "zod";
 
-export const executionJobSchema = z.object({
-  version: z.literal(1),
-  executionId: z.string().uuid()
-});
+import { callExecutionApi } from "../services/execution-api.ts";
+import { startExecutionHeartbeat } from "../services/execution-heartbeat.ts";
+import { runExecution } from "../services/execution-runner.ts";
+import { checkpointResultSchema, claimResultSchema, completionResultSchema, executionJobSchema, failureResultSchema, prepareResultSchema, stopResultSchema, type ExecutionOutcome } from "./execution-helper.ts";
 
 
-const claimResultSchema = z.discriminatedUnion("claimed" ,[
-  z.object({claimed: z.literal(false)}),
-  z.object({
-    claimed: z.literal(true),
-    executionId: z.string().uuid(),
-    workerId: z.string(),
-    leaseToken: z.string().regex(/^[1-9]\d*$/),
-    task: z.object({ instructions: z.string() }),
-  })
-]);
-
-
-const completionResultSchema = z.discriminatedUnion("completed", [
-  z.object({ completed: z.literal(false) }),
-  z.object({
-    completed: z.literal(true),
-    finalMessageId: z.string().uuid()
-  })
-]);
-
-const failureResultSchema = z.object({ failed: z.boolean() });
 
 
 export async function processExecutionJob(
   job: { name: string; data: unknown },
   workerId: string,
 ) {
-  // check the queue contract before asking the backend for a lease.
   if (job.name !== "execute") {
     throw new Error(`Unsupported agent job: ${job.name}`);
   }
 
   const { executionId } = executionJobSchema.parse(job.data);
-
   const claim = await callExecutionApi(
-    {
-      executionId,
-      action: "claim",
-      body: { workerId },
-    },
+    { executionId, action: "claim", body: { workerId } },
     (data) => claimResultSchema.parse(data),
   );
 
-  // a duplicate delivery can arrive after another worker has claimed the job.
+  // a duplicate delivery can land after another worker claimed the job.
   if (!claim.claimed) {
     return { status: "skipped" as const };
   }
@@ -61,27 +31,76 @@ export async function processExecutionJob(
     throw new Error("Claim response does not match this job and worker");
   }
 
+  const { task, effectiveConfig } = claim;
   const lease = { workerId, leaseToken: claim.leaseToken };
   const heartbeat = startExecutionHeartbeat({ executionId, ...lease });
+  const sandboxRequest = { executionId, signal: heartbeat.signal };
+  const runnerInput = { task, signal: heartbeat.signal };
 
-  let outcome: { reply: string } | { errorCode: "EXECUTION_FAILED" };
+  async function runClaimedExecution(): Promise<ExecutionOutcome> {
+    // git-backed executions already have a starting commit pinned.
+    if (!effectiveConfig?.workspaceStart) {
+      try {
+        return { reply: await runExecution(runnerInput) };
+      } catch {
+        return { errorCode: "EXECUTION_FAILED", message: "Agent execution failed" };
+      }
+    }
 
+    const prepared = await callExecutionApi(
+      { ...sandboxRequest, action: "sandbox/prepare", body: lease },
+      (data) => prepareResultSchema.parse(data),
+    );
+
+    if (!prepared.prepared) {
+      if (prepared.reason === "LEASE_LOST") {
+        throw new Error("Execution lease lost during sandbox preparation");
+      }
+
+      // a declined prepare response means this request got no write lease.
+      return {
+        errorCode: "EXECUTION_FAILED",
+        message: `Sandbox prepare declined: ${prepared.reason}`,
+      };
+    }
+
+    heartbeat.signal.throwIfAborted();
+    const reply = await runExecution(runnerInput);
+    heartbeat.signal.throwIfAborted();
+
+    const sessionBody = {
+      ...lease,
+      sandboxSessionId: prepared.sandboxSessionId,
+      workspaceLeaseToken: prepared.workspaceLeaseToken,
+    };
+
+    // both a saved revision and no changes let us move on to stop.
+    await callExecutionApi(
+      { ...sandboxRequest, action: "sandbox/checkpoint", body: sessionBody },
+      (data) => checkpointResultSchema.parse(data),
+    );
+
+    heartbeat.signal.throwIfAborted();
+    const stopped = await callExecutionApi(
+      { ...sandboxRequest, action: "sandbox/stop", body: sessionBody },
+      (data) => stopResultSchema.parse(data),
+    );
+
+    if (stopped.sandboxSessionId !== prepared.sandboxSessionId) {
+      throw new Error("Stop response does not match the sandbox session");
+    }
+
+    return { reply };
+  }
+
+  let outcome: ExecutionOutcome;
   try {
-    const reply = await runExecution({
-      task: claim.task,
-      signal: heartbeat.signal,
-    });
-
-    outcome = { reply };
-  } catch {
-    // keep this catch around the runner so HTTP errors follow recovery.
-    outcome = { errorCode: "EXECUTION_FAILED" };
+    outcome = await runClaimedExecution();
   } finally {
-    // Stop the background loop before sending the final result.
+    // keep renewing through cleanup, then end the loop before the final api call.
     await heartbeat.stop();
   }
 
-  // if the heartbeat lost the lease, stop before reporting an outcome.
   heartbeat.signal.throwIfAborted();
 
   if ("errorCode" in outcome) {
@@ -98,8 +117,7 @@ export async function processExecutionJob(
       throw new Error("Backend did not accept the execution failure");
     }
 
-    // the failure is saved in PostgreSQL. Now BullMQ can mark the job failed.
-    throw new Error("Agent execution failed");
+    throw new Error(outcome.message);
   }
 
   const completion = await callExecutionApi(
@@ -115,7 +133,7 @@ export async function processExecutionJob(
     throw new Error("Backend did not accept the execution completion");
   }
 
-  // returning here tells BullMQ the backend saved the reply.
+  // bullmq can mark the job complete once the backend saves the reply.
   return {
     status: "completed" as const,
     finalMessageId: completion.finalMessageId,
