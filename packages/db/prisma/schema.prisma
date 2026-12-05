@@ -173,7 +173,7 @@ model Project {
 
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-
+  currentCommit       String?
   githubRepositoryId String?
   githubRepository   GithubRepository? @relation(fields: [githubRepositoryId], references: [id], onDelete: SetNull)
   githubBranch       String?
@@ -732,10 +732,10 @@ model WorkspaceRevision {
   createdByExecutionId String?
   createdByExecution   AgentExecution?     @relation(fields: [createdByExecutionId], references: [id], onDelete: SetNull)
   commitSha            String?
-  snapshotArtifactId   String
-  snapshotArtifact     Artifact            @relation("RevisionSnapshot", fields: [snapshotArtifactId], references: [id], onDelete: NoAction)
-  manifestArtifactId   String
-  manifestArtifact     Artifact            @relation("RevisionManifest", fields: [manifestArtifactId], references: [id], onDelete: NoAction)
+  snapshotArtifactId   String?
+  snapshotArtifact     Artifact?            @relation("RevisionSnapshot", fields: [snapshotArtifactId], references: [id], onDelete: NoAction)
+  manifestArtifactId   String?
+  manifestArtifact     Artifact ?           @relation("RevisionManifest", fields: [manifestArtifactId], references: [id], onDelete: NoAction)
 
   currentForWorkspace  Workspace?        @relation("CurrentWorkspaceRevision")
   checkpoints          AgentCheckpoint[]
