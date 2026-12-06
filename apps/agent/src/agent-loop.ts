@@ -1,7 +1,7 @@
 import type { Sandbox } from "e2b"
 import { MODEL, openRouter } from "./lib/openrouter";
 import { convertOutputItemToInput, parseBashArguments } from "./tools/helper";
-import type { InputsUnion1, InputUnion } from "@openrouter/sdk/models";
+import type { InputsUnion1} from "@openrouter/sdk/models";
 
 
 
