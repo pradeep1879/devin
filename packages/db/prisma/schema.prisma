@@ -378,7 +378,6 @@ model AgentInstance {
   @@index([parentAgentId, conversationId])
 }
 
-
 model AgentTask {
   id                 String          @id @default(uuid())
   conversationId     String
