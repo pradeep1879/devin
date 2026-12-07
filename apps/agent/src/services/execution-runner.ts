@@ -1,71 +1,66 @@
+import { runAgentLoop, type AgentLoopResult } from "../agent-loop.ts";
+import { buildModelInput } from "../context/context-builder.ts";
+import { callAgentModel } from "../lib/openrouter.ts";
+import { extractFinalAssistantText } from "../tools/helper.ts";
 import { connectToSandbox } from "./sandbox.service.ts";
 
-const TEST_FILE = "cloud-agent-e2e.txt";
-const TEST_CONTENT = "Cloud Agent checkpoint test";
+const MAX_REPLY_LENGTH = 20_000;
 
-export async function runExecution(input: {
-  task: { instructions: string };
+type RunExecutionInput = {
+  context: Parameters<typeof runAgentLoop>[0]["context"];
   signal: AbortSignal;
+  memory: Parameters<typeof runAgentLoop>[0]["memory"];
   sandbox?: {
     providerSandboxId: string;
     workingDirectory: string;
   };
-}): Promise<string> {
-  const { task, signal, sandbox: target } = input;
+};
+
+export async function runExecution(input: RunExecutionInput): Promise<AgentLoopResult> {
+  const { context, signal, memory, sandbox: target } = input;
   signal.throwIfAborted();
 
-  if (!target) {
-    return `Test reply from the agent worker.\n\nTask received: ${task.instructions}`;
+  let result: AgentLoopResult;
+
+  if (target) {
+    const sandbox = await connectToSandbox(target.providerSandboxId, signal);
+    signal.throwIfAborted();
+
+    result = await runAgentLoop({
+      context,
+      memory,
+      sandbox,
+      workingDirectory: target.workingDirectory,
+      signal,
+    });
+  } else {
+    if (context.mode === "resume") {
+      throw new Error("Resuming an approved tool call requires a prepared sandbox");
+    }
+
+    const response = await callAgentModel(buildModelInput(context), signal);
+
+    if (response.output.some(({ type }) => type === "function_call")) {
+      throw new Error("The text-only turn returned a tool call");
+    }
+
+    result = { status: "completed", reply: extractFinalAssistantText(response.output) };
   }
 
-  const sandbox = await connectToSandbox(target.providerSandboxId, signal);
   signal.throwIfAborted();
 
-  // use the restored checkout and leave the commit to checkpoint.
-  const result = await sandbox.commands.run(String.raw`
-    set -eu
+  if (result.status === "completed") {
+    if (result.reply.length > MAX_REPLY_LENGTH) {
+      throw new Error("The assistant reply exceeds the backend reply limit");
+    }
 
-    if [ -L "$TEST_FILE" ]; then
-      printf '%s\n' "Test path is a symlink" >&2
-      exit 1
-    fi
-
-    if [ -e "$TEST_FILE" ]; then
-      if [ -f "$TEST_FILE" ] && printf '%s\n' "$TEST_CONTENT" | cmp -s -- "$TEST_FILE" -; then
-        printf '%s\n' "found"
-        exit 0
-      fi
-
-      printf '%s\n' "Test path already exists with different content" >&2
-      exit 1
-    fi
-
-    if git check-ignore -q -- "$TEST_FILE"; then
-      printf '%s\n' "Git ignores the test file" >&2
-      exit 1
-    else
-      status=$?
-      [ "$status" -eq 1 ] || exit "$status"
-    fi
-
-    (set -C; printf '%s\n' "$TEST_CONTENT" > "$TEST_FILE")
-    printf '%s\n' "created"
-  `, {
-    cwd: target.workingDirectory,
-    envs: { TEST_FILE, TEST_CONTENT },
-    timeoutMs: 10_000,
-    signal,
-  });
-
-  signal.throwIfAborted();
-  const status = result.stdout.trim();
-
-  if (status === "created") {
-    return `Created ${TEST_FILE} in the sandbox.`;
-  }
-  if (status === "found") {
-    return `Found ${TEST_FILE} with the expected content.`;
+    // both paths save the final reply here.
+    await memory.appendMessages([{
+      role: "ASSISTANT",
+      kind: "TEXT",
+      content: { role: "assistant", content: result.reply },
+    }]);
   }
 
-  throw new Error("Unexpected result from the sandbox test edit");
+  return result;
 }

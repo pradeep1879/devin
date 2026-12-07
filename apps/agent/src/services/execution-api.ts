@@ -1,4 +1,6 @@
 import axios, { type AxiosResponse } from "axios";
+import type { AgentLoopResult } from "../agent-loop";
+import type { JSONType } from "zod";
 
 type ExecutionLeaseBody = {
   workerId: string;
@@ -10,12 +12,31 @@ type SandboxSessionBody = ExecutionLeaseBody & {
   workspaceLeaseToken: string;
 };
 
+type PendingApprovalResult = Extract<
+  AgentLoopResult,
+  { status: "approval_required" }
+>;
+
+type PauseForApprovalBody = SandboxSessionBody &
+  Pick<PendingApprovalResult, "approval" | "transcript"> & {
+    approvalId: string;
+  };
+
+export type AgentMessageInput = {
+  id: string;
+  role: "SYSTEM" | "USER" | "ASSISTANT" | "TOOL";
+  kind: "INSTRUCTION" | "TEXT" | "TOOL_CALL" | "TOOL_RESULT" | "DELEGATION_RESULT";
+  // keep the transcript item in the shape we'll need to replay it.
+  content: Record<string, JSONType>;
+};
+
 type ExecutionApiRequest = {
   executionId: string;
   signal?: AbortSignal;
 } & (
   | { action: "claim"; body: { workerId: string } }
-  | { action: "heartbeat"; body: ExecutionLeaseBody }
+  | { action: "heartbeat" | "context"; body: ExecutionLeaseBody }
+  | { action: "pause-for-approval"; body: PauseForApprovalBody }
   | { action: "complete"; body: ExecutionLeaseBody & { reply: string } }
   | {
       action: "fail";
@@ -25,17 +46,29 @@ type ExecutionApiRequest = {
     }
   | { action: "sandbox/prepare"; body: ExecutionLeaseBody }
   | { action: "sandbox/checkpoint" | "sandbox/stop"; body: SandboxSessionBody }
+
+  | {
+    action: "messages";
+    body: ExecutionLeaseBody & { messages: readonly AgentMessageInput[] };
+  }
 );
 
 const EXECUTION_API_TIMEOUT_MS = {
   claim: 5_000,
   heartbeat: 5_000,
   complete: 5_000,
+  "pause-for-approval": 10_000,
   fail: 5_000,
+  context: 5_000,
+  messages: 10_000,
   "sandbox/prepare": 8 * 60_000,
   "sandbox/checkpoint": 7 * 60_000,
   "sandbox/stop": 60_000,
 } satisfies Record<ExecutionApiRequest["action"], number>;
+
+
+
+
 
 export async function callExecutionApi<TResult>(
   request: ExecutionApiRequest,
