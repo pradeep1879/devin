@@ -88,3 +88,38 @@ export function parseSubAgentArguments(argumentsJson: string): string {
 
   return args.subTask;
 }
+
+
+export function extractFinalAssistantText(
+  output: Readonly<OpenResponsesResult["output"]>,
+): string {
+  const messages = output.filter(isOutputMessageItem).filter(
+    ({ phase, status }) =>
+      phase !== "commentary" && (status === undefined || status === "completed"),
+  );
+
+  // some models leave phase unset, so fall back to those messages.
+  const finalMessages = messages.filter(({ phase }) => phase === "final_answer");
+  const replyMessages = finalMessages.length > 0 ? finalMessages : messages;
+
+  const reply = replyMessages
+    .map(({ content }) =>
+      content
+        .flatMap((part) => {
+          if (part.type === "output_text") return [part.text];
+          if (part.type === "refusal") return [part.refusal];
+          return [];
+        })
+        // a text part can end in the middle of a word.
+        .join(""),
+    )
+    .filter((text) => text.trim().length > 0)
+    .join("\n\n")
+    .trim();
+
+  if (!reply) {
+    throw new Error("OpenRouter returned no final assistant text");
+  }
+
+  return reply;
+}
