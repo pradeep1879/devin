@@ -1,8 +1,19 @@
+import { z } from "zod";
+
 import { ApiError } from "../../shared/errors/application-error";
 import { prisma } from "../../infra/database/client";
+import { resolveExecutionStartRevision } from "../runs/run.policy.ts";
+import { saveAgentCheckpoint } from "./execution-checkpoint.service.ts";
 import { claimAgentExecutionSchema, completeAgentExecutionSchema,
    EXECUTION_LEASE_MS, executionFailureMessages, failAgentExecutionSchema, 
    renewExecutionLeaseSchema } from "./execution.validation";
+
+
+const completionWorkspaceStartSchema = z.object({
+  commitSha: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+  revisionId: z.uuid().nullable(),
+});
+
 
 
 export async function claimAgentExecution(input: {
@@ -256,10 +267,20 @@ export async function completeAgentExecution(input: {
     }
 
     // lock the exact claim so renewal and completion update it one at a time.
-    const [execution] = await tx.$queryRaw<Array<{runId: string; taskId: string; agentInstanceId: string; status: string; finalMessageId: string | null}>>`
+    const [execution] = await tx.$queryRaw<Array<{
+      runId: string;
+      taskId: string;
+      agentInstanceId: string;
+      status: string;
+      finalMessageId: string | null;
+      workspaceId: string | null;
+      startedAt: Date | null;
+      workspaceStart: unknown;
+    }>>`
       SELECT
         e."runId", e."taskId", e."agentInstanceId", e."status",
-        r."finalMessageId"
+        r."finalMessageId", e."workspaceId", e."startedAt",
+        e."effectiveConfig" -> 'workspaceStart' AS "workspaceStart"
       FROM "AgentExecution" AS e
       INNER JOIN "AgentRun" AS r ON r."id" = e."runId"
       WHERE e."id" = ${executionId}
@@ -284,11 +305,74 @@ export async function completeAgentExecution(input: {
     }
 
     // protect a newer run from an old worker's completion request.
-    if (conversation.activeRunId !== execution.runId) {
+    if (execution.status !== "RUNNING" || conversation.activeRunId !== execution.runId) {
       return leaseLost;
     }
 
-    // check expiry after both locks are held, just like lease renewal.
+    let workspaceStart: ReturnType<typeof resolveExecutionStartRevision> | null = null;
+
+    if (execution.workspaceStart !== null) {
+      const pinned = completionWorkspaceStartSchema.safeParse(execution.workspaceStart);
+      if (!pinned.success || !execution.workspaceId || !execution.startedAt) {
+        throw new ApiError(409, "Execution has no valid pinned Git workspace");
+      }
+
+      // lock the draft after the execution, in the same order as sandbox stop.
+      await tx.$queryRaw`
+        SELECT "id" FROM "Workspace" WHERE "id" = ${execution.workspaceId} FOR UPDATE
+      `;
+
+      const workspace = await tx.workspace.findFirst({
+        where: {
+          id: execution.workspaceId,
+          conversationId: conversation.id,
+          status: "READY",
+          activeWriterExecutionId: null,
+          sandboxSessions: {
+            some: {
+              providerId: "E2B",
+              status: "STOPPED",
+              stoppedAt: { gte: execution.startedAt },
+              restoredRevisionId: pinned.data.revisionId,
+            },
+            none: { status: { in: ["CREATING", "RUNNING", "PAUSED"] } },
+          },
+        },
+        select: {
+          id: true,
+          baseCommitSha: true,
+          currentRevisionId: true,
+          currentRevision: {
+            select: {
+              workspaceId: true,
+              commitSha: true,
+              createdByExecutionId: true,
+              parentRevisionId: true,
+            },
+          },
+        },
+      });
+
+      if (!workspace) throw new ApiError(409, "Sandbox stop could not be confirmed");
+
+      const draft = resolveExecutionStartRevision(workspace);
+
+      // no changes keeps the pin. a new revision must come from this attempt.
+      const unchanged =
+        draft.revisionId === pinned.data.revisionId &&
+        draft.commitSha === pinned.data.commitSha;
+      const savedByExecution =
+        workspace.currentRevision?.createdByExecutionId === executionId &&
+        workspace.currentRevision.parentRevisionId === pinned.data.revisionId;
+
+      if (!unchanged && !savedByExecution) {
+        throw new ApiError(409, "The saved draft does not match this execution");
+      }
+
+      workspaceStart = draft;
+    }
+
+    // check expiry after the locks are held, just like lease renewal.
     const [finished] = await tx.$queryRaw<Array<{ finishedAt: Date }>>`
       WITH completion AS (
         SELECT statement_timestamp() AT TIME ZONE 'UTC' AS "now"
@@ -327,6 +411,15 @@ export async function completeAgentExecution(input: {
         content: { type: "text", text: reply },
       },
       select: { id: true },
+    });
+
+    // tie the final message and saved draft to the last private message.
+    await saveAgentCheckpoint(tx, {
+      executionId,
+      agentInstanceId: execution.agentInstanceId,
+      phase: "FINALIZING",
+      workspaceStart,
+      state: { finalMessageId: message.id },
     });
 
     await tx.agentTask.update({
