@@ -1,12 +1,28 @@
-import { z } from "zod";
+import { randomUUID } from "node:crypto";
 
 import { callExecutionApi } from "../services/execution-api.ts";
 import { startExecutionHeartbeat } from "../services/execution-heartbeat.ts";
 import { runExecution } from "../services/execution-runner.ts";
-import { checkpointResultSchema, claimResultSchema, completionResultSchema, executionJobSchema, failureResultSchema, prepareResultSchema, stopResultSchema, type ExecutionOutcome } from "./execution-helper.ts";
+import {
+  checkpointResultSchema,
+  claimResultSchema,
+  completionResultSchema,
+  executionContextResultSchema,
+  executionJobSchema,
+  failureResultSchema,
+  pauseForApprovalResultSchema,
+  prepareResultSchema,
+  stopResultSchema,
+  type ExecutionOutcome,
+} from "./execution-helper.ts";
+import { createAgentMemoryStore } from "../memory/agent-memory.ts";
 
+type PauseRequest = Extract<
+  Parameters<typeof callExecutionApi>[0],
+  { action: "pause-for-approval" }
+>;
 
-
+type JobOutcome = ExecutionOutcome | { pauseRequest: PauseRequest };
 
 export async function processExecutionJob(
   job: { name: string; data: unknown },
@@ -22,100 +38,171 @@ export async function processExecutionJob(
     (data) => claimResultSchema.parse(data),
   );
 
-  // a duplicate delivery can land after another worker claimed the job.
-  if (!claim.claimed) {
-    return { status: "skipped" as const };
-  }
+  if (!claim.claimed) return { status: "skipped" as const };
 
   if (claim.executionId !== executionId || claim.workerId !== workerId) {
     throw new Error("Claim response does not match this job and worker");
   }
 
-  const { task, effectiveConfig } = claim;
   const lease = { workerId, leaseToken: claim.leaseToken };
   const heartbeat = startExecutionHeartbeat({ executionId, ...lease });
-  const sandboxRequest = { executionId, signal: heartbeat.signal };
-  const runnerInput = { task, signal: heartbeat.signal };
+  const { signal } = heartbeat;
 
-  async function runClaimedExecution(): Promise<ExecutionOutcome> {
-    // git-backed executions already have a starting commit pinned.
-    if (!effectiveConfig?.workspaceStart) {
-      try {
-        return { reply: await runExecution(runnerInput) };
-      } catch {
-        return { errorCode: "EXECUTION_FAILED", message: "Agent execution failed" };
-      }
-    }
+  const memory = createAgentMemoryStore({ executionId, ...lease, signal });
 
-    const prepared = await callExecutionApi(
-      { ...sandboxRequest, action: "sandbox/prepare", body: lease },
-      (data) => prepareResultSchema.parse(data),
+  const request = { executionId, signal };
+
+  const failureOutcome = (error: unknown): ExecutionOutcome => ({
+    errorCode: "EXECUTION_FAILED",
+    message: error instanceof Error ? error.message : "Agent execution failed",
+  });
+
+  let outcome: JobOutcome;
+  let canFinalize = true;
+
+  try {
+    const context = await callExecutionApi(
+      { ...request, action: "context", body: lease },
+      (data) => executionContextResultSchema.parse(data),
     );
 
-    if (!prepared.prepared) {
-      if (prepared.reason === "LEASE_LOST") {
-        throw new Error("Execution lease lost during sandbox preparation");
-      }
-
-      // a declined prepare response means this request got no write lease.
-      return {
-        errorCode: "EXECUTION_FAILED",
-        message: `Sandbox prepare declined: ${prepared.reason}`,
-      };
+    if (context.executionId !== executionId) {
+      throw new Error("Context response does not match this job");
+    }
+    const workspaceStart = claim.effectiveConfig?.workspaceStart;
+    if (context.mode === "resume" && (
+      !workspaceStart ||
+      workspaceStart.commitSha !== context.config.workspaceStart.commitSha ||
+      workspaceStart.revisionId !== context.config.workspaceStart.revisionId
+    )) {
+      throw new Error("Approval resume does not match the claimed workspace revision");
     }
 
-    heartbeat.signal.throwIfAborted();
-    const reply = await runExecution({
-      ...runnerInput,
-      sandbox: {
-        providerSandboxId: prepared.providerSandboxId,
-        workingDirectory: prepared.workingDirectory
-      }
-    });
-    heartbeat.signal.throwIfAborted();
+    const usesGitWorkspace = Boolean(workspaceStart);
 
-    const sessionBody = {
+    // prepare can acquire the workspace before its response comes back.
+    canFinalize = !usesGitWorkspace;
+    const prepared = usesGitWorkspace
+      ? await callExecutionApi(
+          { ...request, action: "sandbox/prepare", body: lease },
+          (data) => prepareResultSchema.parse(data),
+        )
+      : undefined;
+
+    if (prepared && !prepared.prepared) {
+      canFinalize = prepared.reason !== "LEASE_LOST";
+      throw new Error(`Sandbox prepare declined: ${prepared.reason}`);
+    }
+
+    const session = prepared && {
       ...lease,
       sandboxSessionId: prepared.sandboxSessionId,
       workspaceLeaseToken: prepared.workspaceLeaseToken,
     };
 
-    // both a saved revision and no changes let us move on to stop.
-    await callExecutionApi(
-      { ...sandboxRequest, action: "sandbox/checkpoint", body: sessionBody },
-      (data) => checkpointResultSchema.parse(data),
-    );
+    try {
+      const result = await runExecution({
+        context,
+        memory,
+        signal,
+        sandbox: prepared && {
+          providerSandboxId: prepared.providerSandboxId,
+          workingDirectory: prepared.workingDirectory,
+        },
+      });
 
-    heartbeat.signal.throwIfAborted();
-    const stopped = await callExecutionApi(
-      { ...sandboxRequest, action: "sandbox/stop", body: sessionBody },
-      (data) => stopResultSchema.parse(data),
-    );
+      if (result.status === "approval_required") {
+        if (!session) throw new Error("Approval requires a prepared sandbox");
 
-    if (stopped.sandboxSessionId !== prepared.sandboxSessionId) {
-      throw new Error("Stop response does not match the sandbox session");
+        outcome = {
+          pauseRequest: {
+            executionId,
+            action: "pause-for-approval",
+            body: {
+              ...session,
+              // make the id once so a retry can use the same request.
+              approvalId: randomUUID(),
+              approval: result.approval,
+              transcript: result.transcript,
+            },
+          },
+        };
+      } else {
+        outcome = { reply: result.reply };
+      }
+    } catch (error) {
+      signal.throwIfAborted();
+      // bash uses an aggregate error when command cleanup is uncertain.
+      if (error instanceof AggregateError) throw error;
+      outcome = failureOutcome(error);
     }
 
-    return { reply };
-  }
+    if (session) {
+      // save the draft before stopping its sandbox.
+      await callExecutionApi(
+        { ...request, action: "sandbox/checkpoint", body: session },
+        (data) => checkpointResultSchema.parse(data),
+      );
 
-  let outcome: ExecutionOutcome;
-  try {
-    outcome = await runClaimedExecution();
+      signal.throwIfAborted();
+      const stopped = await callExecutionApi(
+        { ...request, action: "sandbox/stop", body: session },
+        (data) => stopResultSchema.parse(data),
+      );
+
+      if (stopped.sandboxSessionId !== session.sandboxSessionId) {
+        throw new Error("Stop response does not match the prepared sandbox");
+      }
+
+      canFinalize = true;
+    }
+  } catch (error) {
+    if (!canFinalize || signal.aborted) throw error;
+    outcome = failureOutcome(error);
   } finally {
-    // keep renewing through cleanup, then end the loop before the final api call.
+    // the pause endpoint clears the lease, just like completion does.
     await heartbeat.stop();
   }
 
-  heartbeat.signal.throwIfAborted();
+  signal.throwIfAborted();
+
+  if ("pauseRequest" in outcome) {
+    const { pauseRequest } = outcome;
+    const sendPause = () => callExecutionApi(
+      pauseRequest,
+      (data) => pauseForApprovalResultSchema.parse(data),
+    );
+
+    const receipt = await sendPause().catch((error: unknown) => {
+      const retryable = error instanceof Error && (
+        error.name === "TimeoutError" ||
+        "code" in error ||
+        ("statusCode" in error &&
+          typeof error.statusCode === "number" &&
+          error.statusCode >= 500 &&
+          error.statusCode < 600)
+      );
+
+      if (!retryable) throw error;
+
+      // the first call may have committed before the response was lost.
+      return sendPause();
+    });
+
+    if (receipt.approvalId !== pauseRequest.body.approvalId) {
+      throw new Error("Pause response does not match the requested approval");
+    }
+
+    return {
+      status: "waiting_for_approval" as const,
+      approvalId: receipt.approvalId,
+      runId: receipt.runId,
+    };
+  }
 
   if ("errorCode" in outcome) {
     const failure = await callExecutionApi(
-      {
-        executionId,
-        action: "fail",
-        body: { ...lease, errorCode: outcome.errorCode },
-      },
+      { executionId, action: "fail", body: { ...lease, errorCode: outcome.errorCode } },
       (data) => failureResultSchema.parse(data),
     );
 
@@ -127,11 +214,7 @@ export async function processExecutionJob(
   }
 
   const completion = await callExecutionApi(
-    {
-      executionId,
-      action: "complete",
-      body: { ...lease, reply: outcome.reply },
-    },
+    { executionId, action: "complete", body: { ...lease, reply: outcome.reply } },
     (data) => completionResultSchema.parse(data),
   );
 
@@ -139,9 +222,5 @@ export async function processExecutionJob(
     throw new Error("Backend did not accept the execution completion");
   }
 
-  // bullmq can mark the job complete once the backend saves the reply.
-  return {
-    status: "completed" as const,
-    finalMessageId: completion.finalMessageId,
-  };
+  return { status: "completed" as const, finalMessageId: completion.finalMessageId };
 }
