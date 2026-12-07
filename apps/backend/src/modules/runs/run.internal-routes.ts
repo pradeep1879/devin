@@ -2,6 +2,9 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 
 import { claimAgentExecution, completeAgentExecution, failAgentExecution, renewExecutionLease } from "../agent-run/execution.service.ts";
 import { ApiError } from "../../shared/errors/application-error.ts";
+import { loadExecutionContext } from "../agent-run/execution-context.service.ts";
+import { pauseExecutionForApproval } from "../agent-run/execution-approval.service.ts";
+import { appendAgentMessages } from "../agent-run/agent-memory.service.ts";
 
 export const runInternalRouter = Router();
 
@@ -123,6 +126,98 @@ async function failAgentExecutionController(
   }
 }
 
+async function loadExecutionContextController(
+  request: Request,
+  response: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const executionId = request.params.executionId;
+    const workerId: unknown = request.body?.workerId;
+    const leaseToken: unknown = request.body?.leaseToken;
+
+    // keep the token as a string. the service converts it to bigint.
+    if (
+      typeof executionId !== "string" ||
+      typeof workerId !== "string" ||
+      typeof leaseToken !== "string"
+    ) {
+      throw new ApiError(400, "Execution ID, worker ID, and lease token are required");
+    }
+
+    const context = await loadExecutionContext({
+      executionId,
+      workerId,
+      leaseToken,
+    });
+
+    // keep private chat history out of caches.
+    response
+      .set("Cache-Control", "no-store")
+      .status(200)
+      .json({ success: true, data: context });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function pauseExecutionForApprovalController(
+  request: Request,
+  response: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const body: unknown = request.body;
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      throw new ApiError(400, "Invalid approval pause request");
+    }
+
+    // the url wins if the body also includes an execution id.
+    const result = await pauseExecutionForApproval({
+      ...body,
+      executionId: request.params.executionId,
+    });
+
+    response.status(200).json({ success: true, data: result });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function appendAgentMessagesController(
+  request: Request<{ executionId: string }, unknown, unknown>,
+  response: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const body = request.body;
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      throw new ApiError(400, "Invalid agent message batch");
+    }
+
+    // use the id from the route even if the body also sends one.
+    const result = await appendAgentMessages({
+      ...body,
+      executionId: request.params.executionId,
+    });
+
+    response
+      .set("Cache-Control", "no-store")
+      .status(200)
+      .json({ success: true, data: result });
+  } catch (error) {
+    next(error);
+  }
+}
+
+
+
+
+runInternalRouter.post("/:executionId/messages", appendAgentMessagesController);
+
+runInternalRouter.post("/:executionId/pause-for-approval", pauseExecutionForApprovalController,);
+
+runInternalRouter.post("/:executionId/context", loadExecutionContextController);
 
 runInternalRouter.post("/:executionId/claim", claimAgentExecutionController);
 

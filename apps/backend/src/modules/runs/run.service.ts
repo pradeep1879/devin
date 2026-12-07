@@ -1,5 +1,6 @@
 import { prisma } from "../../infra/database/client.ts";
 import { ApiError } from "../../shared/errors/application-error.ts";
+import { approvalCheckpointStateSchema } from "../agent-run/execution-approval.service.ts";
 import {
   getRunConfiguration,
   resolveExecutionStartRevision,
@@ -9,6 +10,11 @@ import { runSelect, serializeRun } from "./run.repository.ts";
 import type { RunConfiguration, SubmitMessageInput } from "./run.types.ts";
 
 type RunDatabase = Pick<typeof prisma, "$transaction" | "agentRun">;
+
+const approvalSummarySchema = approvalCheckpointStateSchema.pick({
+  schemaVersion: true,
+  approval: true,
+});
 
 export const messageSelect = {
   id: true,
@@ -43,6 +49,9 @@ export async function getRun(
           attemptNumber: true,
           startedAt: true,
           finishedAt: true,
+          latestCheckpoint: {
+            select: { id: true, executionId: true, phase: true, state: true },
+          },
         },
       },
     },
@@ -52,11 +61,32 @@ export async function getRun(
     throw new ApiError(404, "Run not found");
   }
 
-  const { executions, _count, ...metadata } = run;
+  const { executions: [latest], _count, ...metadata } = run;
+  const summary = { ...serializeRun(metadata), counts: _count };
+  if (!latest) return { ...summary, execution: null, pendingApproval: null };
+
+  const { latestCheckpoint, ...execution } = latest;
+  let pendingApproval = null;
+
+  if (
+    metadata.status === "WAITING" &&
+    metadata.waitingReason === "USER_INPUT" &&
+    metadata.cancelRequestedAt === null &&
+    execution.status === "WAITING" &&
+    latestCheckpoint?.executionId === execution.id &&
+    latestCheckpoint.phase === "TOOL"
+  ) {
+    const saved = approvalSummarySchema.safeParse(latestCheckpoint.state);
+    if (saved.success && saved.data.approval.status === "PENDING") {
+      const { scope, requestedCommand, reason } = saved.data.approval;
+      pendingApproval = { approvalId: latestCheckpoint.id, scope, requestedCommand, reason };
+    }
+  }
+
   return {
-    ...serializeRun(metadata),
-    execution: executions[0] ?? null,
-    counts: _count,
+    ...summary,
+    execution,
+    pendingApproval,
   };
 }
 
