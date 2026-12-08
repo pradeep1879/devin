@@ -4,11 +4,9 @@ import { OpenRouterError } from "@openrouter/sdk/models/errors";
 
 import type { buildModelInput } from "../context/context-builder.ts";
 
-export const openRouter = new OpenRouter({
+const openRouter = new OpenRouter({
   apiKey: process.env.OPENROUTER_API_KEY!,
 });
-
-export const MODEL = "openrouter/free";
 
 const MODEL_REQUEST_TIMEOUT_MS = 60_000;
 
@@ -46,7 +44,9 @@ export async function callAgentModel(
   requestSignal.throwIfAborted();
 
   if (response.status !== "completed") {
-    throw new Error(`OpenRouter returned ${response.status} for the model turn`);
+    throw new Error(
+      `OpenRouter returned ${response.status} for the model turn`,
+    );
   }
 
   return response;
