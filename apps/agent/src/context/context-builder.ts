@@ -1,4 +1,5 @@
 import type { InputsUnion1 } from "@openrouter/sdk/models";
+import { loadSummaryProgress } from "./context-compaction.ts";
 
 type ModelInputContext = {
   config: {
@@ -50,4 +51,29 @@ export function buildModelInput(context: ModelInputContext) {
     instructions: context.config.systemPrompt,
     input,
   };
+}
+
+export async function buildFreshModelInput(
+  context: ModelInputContext,
+  executionId: string,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const progress = await loadSummaryProgress(executionId);
+  signal.throwIfAborted();
+
+  const prompt = buildModelInput(context);
+  const notes = [
+    ...(progress.latest ? [progress.latest.note] : []),
+    ...progress.pending.flatMap(({ notes }) => notes),
+  ];
+
+  // keep the saved note text exact and the current task last.
+  prompt.input.splice(
+    prompt.input.length - 1,
+    0,
+    ...notes.map<InputsUnion1>((content) => ({ role: "user", content })),
+  );
+
+  return prompt;
 }
