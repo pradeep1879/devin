@@ -1,15 +1,23 @@
 import { randomUUID } from "node:crypto";
+import { workspaceStartSchema } from "@repo/db/execution-contracts";
+import { z } from "zod";
 
-import { callExecutionApi } from "../services/execution-api.ts";
+import { finishChildExecution } from "../orchestration/child-execution.repository.ts";
+import {
+  claimAgentExecution,
+  completeAgentExecution,
+  failAgentExecution,
+} from "../execution/execution.service.ts";
+import { retryExecutionWrite } from "../execution/retry-execution-write.ts";
+import { loadExecutionContext } from "../context/execution-context.service.ts";
+
+import { activateDelegatedTask } from "../orchestration/delegation.service.ts";
+import { callBackendExecutionApi } from "../services/backend-execution-api.ts";
 import { startExecutionHeartbeat } from "../services/execution-heartbeat.ts";
 import { runExecution } from "../services/execution-runner.ts";
 import {
   checkpointResultSchema,
-  claimResultSchema,
-  completionResultSchema,
-  executionContextResultSchema,
   executionJobSchema,
-  failureResultSchema,
   pauseForApprovalResultSchema,
   prepareResultSchema,
   stopResultSchema,
@@ -17,12 +25,19 @@ import {
 } from "./execution-helper.ts";
 import { createAgentMemoryStore } from "../memory/agent-memory.ts";
 
+const claimConfigSchema = z.object({
+  workspaceStart: workspaceStartSchema.optional(),
+});
+
 type PauseRequest = Extract<
-  Parameters<typeof callExecutionApi>[0],
+  Parameters<typeof callBackendExecutionApi>[0],
   { action: "pause-for-approval" }
 >;
 
-type JobOutcome = ExecutionOutcome | { pauseRequest: PauseRequest };
+type JobOutcome =
+  | ExecutionOutcome
+  | { pauseRequest: PauseRequest }
+  | { delegation: Parameters<typeof activateDelegatedTask>[0] };
 
 export async function processExecutionJob(
   job: { name: string; data: unknown },
@@ -33,17 +48,11 @@ export async function processExecutionJob(
   }
 
   const { executionId } = executionJobSchema.parse(job.data);
-  const claim = await callExecutionApi(
-    { executionId, action: "claim", body: { workerId } },
-    (data) => claimResultSchema.parse(data),
-  );
+  const claim = await claimAgentExecution({ executionId, workerId });
 
   if (!claim.claimed) return { status: "skipped" as const };
 
-  if (claim.executionId !== executionId || claim.workerId !== workerId) {
-    throw new Error("Claim response does not match this job and worker");
-  }
-
+  const isChild = claim.parentExecutionId !== null;
   const lease = { workerId, leaseToken: claim.leaseToken };
   const heartbeat = startExecutionHeartbeat({ executionId, ...lease });
   const { signal } = heartbeat;
@@ -61,21 +70,19 @@ export async function processExecutionJob(
   let canFinalize = true;
 
   try {
-    const context = await callExecutionApi(
-      { ...request, action: "context", body: lease },
-      (data) => executionContextResultSchema.parse(data),
-    );
+    const context = await loadExecutionContext({ executionId, ...lease });
+    signal.throwIfAborted();
 
-    if (context.executionId !== executionId) {
-      throw new Error("Context response does not match this job");
-    }
-    const workspaceStart = claim.effectiveConfig?.workspaceStart;
-    if (context.mode === "resume" && (
-      !workspaceStart ||
-      workspaceStart.commitSha !== context.config.workspaceStart.commitSha ||
-      workspaceStart.revisionId !== context.config.workspaceStart.revisionId
-    )) {
-      throw new Error("Approval resume does not match the claimed workspace revision");
+    const { workspaceStart } = claimConfigSchema.parse(claim.effectiveConfig);
+    if (
+      context.mode !== "fresh" &&
+      (workspaceStart?.commitSha !== context.config.workspaceStart?.commitSha ||
+        workspaceStart?.revisionId !==
+          context.config.workspaceStart?.revisionId)
+    ) {
+      throw new Error(
+        "Resume context does not match the claimed workspace revision",
+      );
     }
 
     const usesGitWorkspace = Boolean(workspaceStart);
@@ -83,7 +90,7 @@ export async function processExecutionJob(
     // prepare can acquire the workspace before its response comes back.
     canFinalize = !usesGitWorkspace;
     const prepared = usesGitWorkspace
-      ? await callExecutionApi(
+      ? await callBackendExecutionApi(
           { ...request, action: "sandbox/prepare", body: lease },
           (data) => prepareResultSchema.parse(data),
         )
@@ -103,6 +110,7 @@ export async function processExecutionJob(
     try {
       const result = await runExecution({
         context,
+        lease: { executionId, ...lease },
         memory,
         signal,
         sandbox: prepared && {
@@ -111,7 +119,17 @@ export async function processExecutionJob(
         },
       });
 
-      if (result.status === "approval_required") {
+      if (result.status === "waiting_for_child") {
+        outcome = {
+          delegation: {
+            ...lease,
+            parentExecutionId: executionId,
+            childExecutionId: result.childExecutionId,
+            checkpointId: randomUUID(),
+            transcript: result.transcript,
+          },
+        };
+      } else if (result.status === "approval_required") {
         if (!session) throw new Error("Approval requires a prepared sandbox");
 
         outcome = {
@@ -139,13 +157,13 @@ export async function processExecutionJob(
 
     if (session) {
       // save the draft before stopping its sandbox.
-      await callExecutionApi(
+      await callBackendExecutionApi(
         { ...request, action: "sandbox/checkpoint", body: session },
         (data) => checkpointResultSchema.parse(data),
       );
 
       signal.throwIfAborted();
-      const stopped = await callExecutionApi(
+      const stopped = await callBackendExecutionApi(
         { ...request, action: "sandbox/stop", body: session },
         (data) => stopResultSchema.parse(data),
       );
@@ -160,34 +178,33 @@ export async function processExecutionJob(
     if (!canFinalize || signal.aborted) throw error;
     outcome = failureOutcome(error);
   } finally {
-    // the pause endpoint clears the lease, just like completion does.
+    // yield and completion clear the lease themselves.
     await heartbeat.stop();
   }
 
   signal.throwIfAborted();
 
+  if ("delegation" in outcome) {
+    const { delegation } = outcome;
+    // any parent sandbox has been checkpointed and stopped before the child starts.
+    const receipt = await retryExecutionWrite(
+      () => activateDelegatedTask(delegation),
+      signal,
+    );
+    return {
+      status: "waiting_for_child" as const,
+      childExecutionId: receipt.executionId,
+    };
+  }
+
   if ("pauseRequest" in outcome) {
     const { pauseRequest } = outcome;
-    const sendPause = () => callExecutionApi(
-      pauseRequest,
-      (data) => pauseForApprovalResultSchema.parse(data),
-    );
-
-    const receipt = await sendPause().catch((error: unknown) => {
-      const retryable = error instanceof Error && (
-        error.name === "TimeoutError" ||
-        "code" in error ||
-        ("statusCode" in error &&
-          typeof error.statusCode === "number" &&
-          error.statusCode >= 500 &&
-          error.statusCode < 600)
+    const sendPause = () =>
+      callBackendExecutionApi(pauseRequest, (data) =>
+        pauseForApprovalResultSchema.parse(data),
       );
 
-      if (!retryable) throw error;
-
-      // the first call may have committed before the response was lost.
-      return sendPause();
-    });
+    const receipt = await retryExecutionWrite(sendPause, signal);
 
     if (receipt.approvalId !== pauseRequest.body.approvalId) {
       throw new Error("Pause response does not match the requested approval");
@@ -200,27 +217,54 @@ export async function processExecutionJob(
     };
   }
 
+  if (isChild) {
+    const result =
+      "errorCode" in outcome
+        ? {
+            status: "failed" as const,
+            summary: "The child agent could not finish its task.",
+          }
+        : { status: "completed" as const, summary: outcome.reply };
+    const receipt = await retryExecutionWrite(
+      () => finishChildExecution({ executionId, ...lease, result }),
+      signal,
+    );
+    return {
+      status: "child_finished" as const,
+      resumeExecutionId: receipt.resumeExecutionId,
+    };
+  }
+
   if ("errorCode" in outcome) {
-    const failure = await callExecutionApi(
-      { executionId, action: "fail", body: { ...lease, errorCode: outcome.errorCode } },
-      (data) => failureResultSchema.parse(data),
+    const { errorCode, message } = outcome;
+    const failure = await retryExecutionWrite(
+      () => failAgentExecution({ executionId, ...lease, errorCode }),
+      signal,
     );
 
     if (!failure.failed) {
-      throw new Error("Backend did not accept the execution failure");
+      throw new Error(
+        "Execution lease was lost before failure could be recorded",
+      );
     }
 
-    throw new Error(outcome.message);
+    throw new Error(message);
   }
 
-  const completion = await callExecutionApi(
-    { executionId, action: "complete", body: { ...lease, reply: outcome.reply } },
-    (data) => completionResultSchema.parse(data),
+  const { reply } = outcome;
+  const completion = await retryExecutionWrite(
+    () => completeAgentExecution({ executionId, ...lease, reply }),
+    signal,
   );
 
   if (!completion.completed) {
-    throw new Error("Backend did not accept the execution completion");
+    throw new Error(
+      "Execution lease was lost before completion could be recorded",
+    );
   }
 
-  return { status: "completed" as const, finalMessageId: completion.finalMessageId };
+  return {
+    status: "completed" as const,
+    finalMessageId: completion.finalMessageId,
+  };
 }

@@ -1,12 +1,26 @@
-import type { FunctionCallItem, InputsUnion1, OutputFunctionCallItem } from "@openrouter/sdk/models";
-import type { Sandbox } from "e2b";
+import type {
+  FunctionCallItem,
+  InputsUnion1,
+  OutputFunctionCallItem,
+} from "@openrouter/sdk/models";
 import { z } from "zod";
 
-import { buildModelInput } from "./context/context-builder.ts";
-import { callAgentModel } from "./lib/openrouter.ts";
+import {
+  buildFreshModelInput,
+  type buildModelInput,
+} from "./context/context-builder.ts";
+import { createContextCompactor } from "./context/context-compaction.ts";
+import { loadRunToolCallIds } from "./context/context-compaction.repository.ts";
+import { invokeAgentModel } from "./execution/model-invocation.service.ts";
 import type { createAgentMemoryStore } from "./memory/agent-memory.ts";
-import { executeToolCall, type ToolCallResult } from "./tools/execute-tool-call.ts";
-import { convertOutputItemToInput, extractFinalAssistantText } from "./tools/helper.ts";
+import {
+  executeToolCall,
+  type ToolCallResult,
+} from "./tools/execute-tool-call.ts";
+import {
+  convertOutputItemToInput,
+  extractFinalAssistantText,
+} from "./tools/helper.ts";
 import { createToolRegistry } from "./tools/tool-registry.ts";
 
 const MAX_MODEL_TURNS = 12;
@@ -14,13 +28,15 @@ const MAX_TOOL_CALLS = 16;
 const transcriptContentSchema = z.record(z.string(), z.json());
 
 function toMemoryContent(item: InputsUnion1) {
-  // drop undefined fields the same way the http request does.
+  // drop undefined fields before storing the transcript.
   return transcriptContentSchema.parse(JSON.parse(JSON.stringify(item)));
 }
 
 type AgentLoopContext = Parameters<typeof buildModelInput>[0] & {
   mode?: "fresh";
-  config: { allowedTools: readonly string[] };
+  config: { allowedTools: readonly string[] } & NonNullable<
+    Parameters<typeof createToolRegistry>[1]
+  >;
 };
 
 type ApprovalDecision = Extract<
@@ -28,7 +44,7 @@ type ApprovalDecision = Extract<
   { type: "approval_required" }
 >["decision"];
 
-type ResumeAgentLoopContext = Pick<AgentLoopContext, "config"> & {
+type ResumeAgentLoopContext = Pick<AgentLoopContext, "config" | "task"> & {
   mode: "resume";
   resume: Pick<ApprovalDecision, "scope" | "requestedCommand"> & {
     toolCall: OutputFunctionCallItem;
@@ -39,32 +55,57 @@ type ResumeAgentLoopContext = Pick<AgentLoopContext, "config"> & {
 export type AgentLoopResult =
   | { status: "completed"; reply: string }
   | {
+      status: "waiting_for_child";
+      childExecutionId: string;
+      transcript: InputsUnion1[];
+    }
+  | {
       status: "approval_required";
       approval: Extract<ToolCallResult, { type: "approval_required" }>;
       transcript: InputsUnion1[];
     };
 
 export async function runAgentLoop(input: {
-  context: AgentLoopContext | ResumeAgentLoopContext;
-  sandbox: Sandbox;
-  workingDirectory: string;
+  context:
+    | AgentLoopContext
+    | ResumeAgentLoopContext
+    | (Pick<AgentLoopContext, "config" | "task"> & {
+        mode: "delegation_resume";
+        resume: {
+          transcript: readonly InputsUnion1[];
+          toolResult: {
+            type: "function_call_output";
+            callId: string;
+            output: string;
+          };
+        };
+      });
+  workspace?: Parameters<typeof executeToolCall>[0]["workspace"];
   signal: AbortSignal;
   memory: ReturnType<typeof createAgentMemoryStore>;
+  lease: Parameters<typeof createContextCompactor>[1];
 }): Promise<AgentLoopResult> {
-
-  const { context, sandbox, workingDirectory, signal, memory } = input;
+  const { context, workspace, signal, memory, lease } = input;
   signal.throwIfAborted();
 
-  const registry = createToolRegistry(context.config.allowedTools);
-  const startInput =
-    context.mode === "resume"
-      ? {
-          model: context.config.model,
-          instructions: context.config.systemPrompt,
-          // take a copy since we add new calls and results to it.
-          input: [...context.resume.transcript],
-        }
-      : buildModelInput(context);
+  const registry = createToolRegistry(
+    workspace ? context.config.allowedTools : [],
+    {
+      canDelegate: context.config.canDelegate,
+      childDefinitions: context.config.childDefinitions,
+    },
+  );
+  const isResuming =
+    context.mode === "resume" || context.mode === "delegation_resume";
+
+  const startInput = isResuming
+    ? {
+        model: context.config.model,
+        instructions: context.config.systemPrompt,
+        // copy the transcript since the loop adds to it.
+        input: [...context.resume.transcript],
+      }
+    : await buildFreshModelInput(context, lease.executionId, signal);
 
   const modelInput = {
     ...startInput,
@@ -72,20 +113,29 @@ export async function runAgentLoop(input: {
     parallelToolCalls: false,
   };
 
+  const compactor = createContextCompactor(
+    modelInput,
+    lease,
+    signal,
+    context.task.instructions,
+  );
+
   const seenCallIds = new Set<string>();
   let pendingCalls: OutputFunctionCallItem[] = [];
   let approvedCall: Parameters<typeof executeToolCall>[0]["approvedCall"];
 
-  if (context.mode === "resume") {
-    const { resume } = context;
+  if (isResuming) {
     const unanswered = new Map<string, FunctionCallItem>();
 
-    // every saved result takes its call out of the pending list.
+    // each saved output closes its matching call.
     for (const item of modelInput.input) {
       if (item.type === "function_call") {
         if (!item.callId.trim() || seenCallIds.has(item.callId)) {
-          throw new Error("Saved transcript has a missing or duplicate tool call id");
+          throw new Error(
+            "Saved transcript has a missing or duplicate tool call id",
+          );
         }
+
         seenCallIds.add(item.callId);
         unanswered.set(item.callId, item);
       } else if (item.type === "function_call_output") {
@@ -95,18 +145,49 @@ export async function runAgentLoop(input: {
       }
     }
 
+    for (const callId of await loadRunToolCallIds(lease.executionId)) {
+      seenCallIds.add(callId);
+    }
+
     if (seenCallIds.size > MAX_TOOL_CALLS) {
       throw new Error("Saved transcript exceeds the tool call limit");
     }
 
     const [firstPending] = unanswered.values();
-    if (
-      !firstPending ||
-      firstPending.callId !== resume.toolCall.callId ||
-      firstPending.name !== resume.toolCall.name ||
-      firstPending.arguments !== resume.toolCall.arguments
-    ) {
-      throw new Error("Approval does not match the next pending tool call");
+
+    if (context.mode === "delegation_resume") {
+      const { toolResult } = context.resume;
+
+      if (
+        !firstPending ||
+        firstPending.name !== "delegate_task" ||
+        firstPending.callId !== toolResult.callId ||
+        (firstPending.status != null && firstPending.status !== "completed")
+      ) {
+        throw new Error(
+          "Child result does not match the next pending delegation",
+        );
+      }
+
+      // the child already did this work, so take it out of the queue.
+      unanswered.delete(toolResult.callId);
+    } else {
+      const { resume } = context;
+
+      if (
+        !firstPending ||
+        firstPending.callId !== resume.toolCall.callId ||
+        firstPending.name !== resume.toolCall.name ||
+        firstPending.arguments !== resume.toolCall.arguments
+      ) {
+        throw new Error("Approval does not match the next pending tool call");
+      }
+
+      approvedCall = {
+        callId: firstPending.callId,
+        scope: resume.scope,
+        requestedCommand: resume.requestedCommand,
+      };
     }
 
     pendingCalls = [...unanswered.values()].map((call) => {
@@ -123,25 +204,42 @@ export async function runAgentLoop(input: {
       };
     });
 
-    approvedCall = {
-      callId: firstPending.callId,
-      scope: resume.scope,
-      requestedCommand: resume.requestedCommand,
-    };
+    if (context.mode === "delegation_resume") {
+      const { toolResult } = context.resume;
+
+      // save it in the parent's new attempt before the model reads it.
+      await memory.appendMessages([
+        {
+          role: "TOOL",
+          kind: "DELEGATION_RESULT",
+          content: toMemoryContent(toolResult),
+        },
+      ]);
+
+      compactor.append([toolResult]);
+
+      if (!pendingCalls.length) {
+        await compactor.completeToolBatch();
+      }
+    }
   }
 
-  for (let remainingTurns = MAX_MODEL_TURNS; remainingTurns > 0; remainingTurns--) {
+  for (
+    let remainingTurns = MAX_MODEL_TURNS;
+    remainingTurns > 0;
+    remainingTurns--
+  ) {
     // finish pending calls before asking the model what to do next.
     for (const toolCall of pendingCalls) {
-      const approval = approvedCall?.callId === toolCall.callId
-        ? approvedCall
-        : undefined;
+      const approval =
+        approvedCall?.callId === toolCall.callId ? approvedCall : undefined;
 
       const result = await executeToolCall({
         toolCall,
         registry,
-        sandbox,
-        workingDirectory,
+        workspace,
+        memory,
+        lease,
         signal,
         approvedCall: approval,
       });
@@ -156,22 +254,44 @@ export async function runAgentLoop(input: {
         };
       }
 
-      // save the result before the next model request can use it.
-      await memory.appendMessages([{
-        role: "TOOL",
-        kind: "TOOL_RESULT",
-        content: toMemoryContent(result),
-      }]);
+      if (result.type === "waiting_for_child") {
+        // the child will supply the missing tool result when the parent resumes.
+        return {
+          status: "waiting_for_child",
+          childExecutionId: result.childExecutionId,
+          transcript: modelInput.input,
+        };
+      }
 
-      modelInput.input.push(result);
+      await memory.appendMessages([
+        {
+          role: "TOOL",
+          kind: "TOOL_RESULT",
+          content: toMemoryContent(result),
+        },
+      ]);
+
+      compactor.append([result]);
     }
 
+    if (pendingCalls.length) await compactor.completeToolBatch();
+
     signal.throwIfAborted();
-    const response = await callAgentModel(modelInput, signal);
-    pendingCalls = response.output.filter((item) => item.type === "function_call");
+    const response = await invokeAgentModel(
+      modelInput,
+      lease,
+      "AGENT_STEP",
+      signal,
+    );
+    pendingCalls = response.output.filter(
+      (item) => item.type === "function_call",
+    );
 
     if (pendingCalls.length === 0) {
-      return { status: "completed", reply: extractFinalAssistantText(response.output) };
+      return {
+        status: "completed",
+        reply: extractFinalAssistantText(response.output),
+      };
     }
 
     // leave a turn for the model to read the tool results.
@@ -185,19 +305,22 @@ export async function runAgentLoop(input: {
       if (!callId.trim() || seenCallIds.has(callId)) {
         throw new Error("Agent received a missing or duplicate tool call id");
       }
+
       seenCallIds.add(callId);
     }
 
     const turnItems = response.output.map(convertOutputItemToInput);
 
     // save the model's turn before running any of its calls.
-    await memory.appendMessages(turnItems.map((item) => ({
-      role: "ASSISTANT",
-      kind: item.type === "function_call" ? "TOOL_CALL" : "TEXT",
-      content: toMemoryContent(item),
-    })));
+    await memory.appendMessages(
+      turnItems.map((item) => ({
+        role: "ASSISTANT",
+        kind: item.type === "function_call" ? "TOOL_CALL" : "TEXT",
+        content: toMemoryContent(item),
+      })),
+    );
 
-    modelInput.input.push(...turnItems);
+    compactor.append(turnItems);
   }
 
   throw new Error("Agent model turn limit reached");

@@ -4,8 +4,15 @@ import type {
 } from "@openrouter/sdk/models";
 import type { Sandbox } from "e2b";
 
+import type { createAgentMemoryStore } from "../memory/agent-memory.ts";
+import {
+  delegateTask,
+  delegateTaskArgumentsSchema,
+  DelegationRejectedError,
+} from "../orchestration/delegation.service.ts";
 import { bash } from "./bash.ts";
 import { parseBashArguments } from "./helper.ts";
+import { rememberNote, rememberNoteDefinition } from "./remember-note.ts";
 import {
   checkToolPermission,
   type ToolPermissionDecision,
@@ -23,6 +30,7 @@ type ApprovedToolCall = Pick<PendingToolApproval, "scope" | "requestedCommand"> 
 
 export type ToolCallResult =
   | FunctionCallOutputItem
+  | { type: "waiting_for_child"; childExecutionId: string }
   | {
       type: "approval_required";
       callId: string;
@@ -32,12 +40,13 @@ export type ToolCallResult =
 export async function executeToolCall(input: {
   toolCall: OutputFunctionCallItem;
   registry: ReturnType<typeof createToolRegistry>;
-  sandbox: Sandbox;
-  workingDirectory: string;
+  workspace?: { sandbox: Sandbox; workingDirectory: string };
+  memory: ReturnType<typeof createAgentMemoryStore>;
+  lease: { executionId: string; workerId: string; leaseToken: string };
   signal: AbortSignal;
   approvedCall?: ApprovedToolCall;
 }): Promise<ToolCallResult> {
-  const { toolCall, registry, sandbox, workingDirectory, signal, approvedCall } =
+  const { toolCall, registry, workspace, memory, lease, signal, approvedCall } =
     input;
 
   signal.throwIfAborted();
@@ -56,11 +65,56 @@ export async function executeToolCall(input: {
     output: JSON.stringify(value),
   });
 
-  if (toolCall.name !== "bash" || !registry.has(toolCall.name)) {
+  if (!registry.has(toolCall.name)) {
     return toolOutput({
       status: "blocked",
       reason: "Tool is unavailable for this run.",
     });
+  }
+
+  if (toolCall.name === rememberNoteDefinition.name) {
+    return toolOutput(await rememberNote(toolCall.arguments, memory, signal));
+  }
+
+  if (toolCall.name === "delegate_task") {
+    let args: unknown;
+    try {
+      args = JSON.parse(toolCall.arguments);
+    } catch {
+      return toolOutput({ status: "invalid_arguments", reason: "Expected a JSON object." });
+    }
+
+    const parsed = delegateTaskArgumentsSchema.safeParse(args);
+    if (!parsed.success) {
+      return toolOutput({
+        status: "invalid_arguments",
+        reason: "Provide a child definition ID, a title, and instructions.",
+      });
+    }
+
+    try {
+      const child = await delegateTask({
+        ...parsed.data,
+        parentExecutionId: lease.executionId,
+        workerId: lease.workerId,
+        leaseToken: lease.leaseToken,
+        delegationKey: toolCall.callId,
+      });
+      signal.throwIfAborted();
+
+      // the worker can queue the child after it saves the parent's draft.
+      return { type: "waiting_for_child", childExecutionId: child.executionId };
+    } catch (error) {
+      if (error instanceof DelegationRejectedError) {
+        return toolOutput({ status: "blocked", reason: error.message });
+      }
+
+      throw error;
+    }
+  }
+
+  if (toolCall.name !== "bash" || !workspace) {
+    return toolOutput({ status: "blocked", reason: "Bash requires a prepared workspace." });
   }
 
   let command: string;
@@ -109,8 +163,7 @@ export async function executeToolCall(input: {
   }
 
   const result = await bash({
-    sandbox,
-    workingDirectory,
+    ...workspace,
     decision: { status: "allowed", command: commandToRun },
     signal,
   });
