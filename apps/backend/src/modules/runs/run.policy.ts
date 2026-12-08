@@ -1,3 +1,4 @@
+import { resolveExecutionStartRevision as resolveWorkspaceStart } from "@repo/db/workspace-start";
 import { z } from "zod";
 import { ApiError } from "../../shared/errors/application-error.ts";
 import type { RunBudgets, RunConfiguration } from "./run.types.ts";
@@ -94,37 +95,13 @@ export function resolveRunBudgets(
 }
 
 
-// this function will decides which git commit your e2b sandbox should start from when a new execution begins.
-export function resolveExecutionStartRevision(workspace: {
-  id: string;
-  baseCommitSha: string | null;
-  currentRevisionId: string | null;
-  currentRevision: {
-    workspaceId: string;
-    commitSha: string | null;
-  } | null;
-}): { commitSha: string; revisionId: string | null } {
-  if (workspace.currentRevisionId !== null) {
-    const revision = workspace.currentRevision;
-
-    // a follow-up should start from the last saved draft.
-    if( !revision || revision.workspaceId !== workspace.id || !revision.commitSha ){
-      throw new ApiError(409, "The saved workspace revision has no usable Git commit");
-    }
-
-    return {
-      commitSha: revision.commitSha,
-      revisionId: workspace.currentRevisionId,
-    };
+export function resolveExecutionStartRevision(
+  workspace: Parameters<typeof resolveWorkspaceStart>[0],
+) {
+  try {
+    return resolveWorkspaceStart(workspace);
+  } catch (error) {
+    if (error instanceof Error) throw new ApiError(409, error.message);
+    throw error;
   }
-
-  // the first run starts from the commit pinned when the chat was created.
-  if(!workspace.baseCommitSha) {
-    throw new ApiError(409, "The conversation workspace has no starting Git commit");
-  }
-
-  return {
-    commitSha: workspace.baseCommitSha,
-    revisionId: null,
-  };
 }

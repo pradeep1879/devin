@@ -1,6 +1,6 @@
 import { prisma } from "../../infra/database/client.ts";
 import { ApiError } from "../../shared/errors/application-error.ts";
-import { renewExecutionLeaseSchema } from "../agent-run/execution.validation.ts";
+import { renewExecutionLeaseSchema } from "@repo/db/execution-contracts";
 
 export async function acquireWorkspaceWriteLease(input: {
   executionId: string;

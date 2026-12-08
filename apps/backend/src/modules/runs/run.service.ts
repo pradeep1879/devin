@@ -1,6 +1,6 @@
 import { prisma } from "../../infra/database/client.ts";
 import { ApiError } from "../../shared/errors/application-error.ts";
-import { approvalCheckpointStateSchema } from "../agent-run/execution-approval.service.ts";
+import { approvalCheckpointStateSchema } from "@repo/db/execution-contracts";
 import {
   getRunConfiguration,
   resolveExecutionStartRevision,

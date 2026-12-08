@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { prisma } from "../../infra/database/client.ts";
 import { ApiError } from "../../shared/errors/application-error.ts";
-import { renewExecutionLeaseSchema } from "../agent-run/execution.validation.ts";
+import { renewExecutionLeaseSchema } from "@repo/db/execution-contracts";
 import { createSandbox } from "./sandbox.service.ts";
 
 const prepareInputSchema = renewExecutionLeaseSchema.extend({

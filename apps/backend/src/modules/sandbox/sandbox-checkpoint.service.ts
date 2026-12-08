@@ -12,7 +12,7 @@ import { env } from "../../config/env.ts";
 import { prisma } from "../../infra/database/client.ts";
 import { runGit } from "../../infra/git/project-git.repository.ts";
 import { ApiError } from "../../shared/errors/application-error.ts";
-import { renewExecutionLeaseSchema } from "../agent-run/execution.validation.ts";
+import { renewExecutionLeaseSchema } from "@repo/db/execution-contracts";
 import { resolveExecutionStartRevision } from "../runs/run.policy.ts";
 import { saveWorkspaceCheckpoint } from "../workspaces/workspace-checkpoint.service.ts";
 

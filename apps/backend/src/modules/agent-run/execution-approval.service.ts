@@ -4,8 +4,9 @@ import { z } from "zod";
 import { prisma } from "../../infra/database/client.ts";
 import { ApiError } from "../../shared/errors/application-error.ts";
 import { resolveExecutionStartRevision } from "../runs/run.policy.ts";
-import { saveAgentCheckpoint } from "./execution-checkpoint.service.ts";
-import { renewExecutionLeaseSchema } from "./execution.validation.ts";
+import { saveAgentCheckpoint } from "@repo/db/execution-checkpoint";
+import { approvalCheckpointStateSchema } from "@repo/db/execution-contracts";
+import { renewExecutionLeaseSchema } from "@repo/db/execution-contracts";
 
 const pauseExecutionForApprovalSchema = renewExecutionLeaseSchema.extend({
   approvalId: z.string().uuid(),
@@ -30,32 +31,6 @@ const approveExecutionSchema = z.object({
   userId: z.string().trim().min(1),
   runId: z.string().uuid(),
   approvalId: z.string().uuid(),
-});
-
-const approvalDetails = z.object({
-  callId: z.string().min(1),
-  scope: z.enum(["workspace", "github", "deployment"]),
-  requestedCommand: z.string().min(1),
-  reason: z.string().min(1),
-});
-
-export const approvalCheckpointStateSchema = z.object({
-  schemaVersion: z.literal(1),
-  requestHash: z.string().length(64),
-  workspaceStart: z.object({
-    commitSha: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
-    revisionId: z.string().uuid().nullable(),
-  }),
-  transcript: z.array(z.record(z.string(), z.json())).min(1),
-  approval: z.discriminatedUnion("status", [
-    approvalDetails.extend({ status: z.literal("PENDING") }),
-    approvalDetails.extend({
-      status: z.literal("APPROVED"),
-      approvedByUserId: z.string(),
-      approvedAt: z.string(),
-      resumeExecutionId: z.string().uuid(),
-    }),
-  ]),
 });
 
 const resumeConfigSchema = z.object({
@@ -297,9 +272,7 @@ export async function approveExecutionAndResume(
 
   return prisma.$transaction(async (tx) => {
     // lock the owned chat so two approvals can't queue twice.
-    const [conversation] = await tx.$queryRaw<
-      Array<{ id: string; activeRunId: string | null; status: string; archivedAt: Date | null }>
-    >`
+    const [conversation] = await tx.$queryRaw<Array<{ id: string; activeRunId: string | null; status: string; archivedAt: Date | null }>>`
       SELECT c."id", c."activeRunId", c."status"::text AS "status", p."archivedAt"
       FROM "AgentRun" AS r
       JOIN "Conversation" AS c ON c."id" = r."conversationId"
@@ -407,6 +380,16 @@ export async function approveExecutionAndResume(
       data: { status: "INTERRUPTED", finishedAt: now },
     });
 
+    const effectiveConfig: typeof config.data = {
+      ...config.data,
+      workspaceStart,
+      resumeFromCheckpointId: approvalId,
+    };
+
+    // the approval checkpoint already has the child's result.
+    delete effectiveConfig.resumeFromDelegationCheckpointId;
+    delete effectiveConfig.delegationResultId;
+
     const resumed = await tx.agentExecution.create({
       data: {
         runId,
@@ -415,11 +398,7 @@ export async function approveExecutionAndResume(
         agentInstanceId: prior.agentInstanceId,
         workspaceId: prior.workspaceId,
         attemptNumber: (_max.attemptNumber ?? 0) + 1,
-        effectiveConfig: {
-          ...config.data,
-          workspaceStart,
-          resumeFromCheckpointId: approvalId,
-        },
+        effectiveConfig,
       },
       select: { id: true },
     });

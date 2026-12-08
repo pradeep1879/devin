@@ -9,7 +9,7 @@ import { env } from "../../config/env.ts";
 import { prisma } from "../../infra/database/client.ts";
 import { runGit } from "../../infra/git/project-git.repository.ts";
 import { ApiError } from "../../shared/errors/application-error.ts";
-import { renewExecutionLeaseSchema } from "../agent-run/execution.validation.ts";
+import { renewExecutionLeaseSchema } from "@repo/db/execution-contracts";
 import { prepareExecutionSandbox } from "./sandbox-preparation.service.ts";
 
 export async function restoreWorkspaceIntoSandbox(
