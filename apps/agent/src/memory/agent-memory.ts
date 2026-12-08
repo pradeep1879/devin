@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-
+import { retryExecutionWrite } from "../execution/retry-execution-write.ts";
 import {
-  callExecutionApi,
+  appendAgentMessages,
+  upsertAgentMemory,
   type AgentMessageInput,
-} from "../services/execution-api.ts";
-import { appendAgentMessagesResultSchema } from "../workers/execution-helper.ts";
+  type AgentMemoryInput,
+} from "./agent-memory.service.ts";
 
 export function createAgentMemoryStore(input: {
   executionId: string;
@@ -26,36 +27,11 @@ export function createAgentMemoryStore(input: {
         content: structuredClone(content),
       }));
 
-      const request = {
-        executionId,
+      const receipt = await retryExecutionWrite(
+        () =>
+          appendAgentMessages({ executionId, workerId, leaseToken, messages }),
         signal,
-        action: "messages" as const,
-        body: { workerId, leaseToken, messages },
-      };
-
-      const save = () => callExecutionApi(
-        request,
-        (data) => appendAgentMessagesResultSchema.parse(data),
       );
-
-      const receipt = await save().catch((error: unknown) => {
-        signal.throwIfAborted();
-
-        const retryable = error instanceof Error && (
-          error.name === "TimeoutError" ||
-          "code" in error ||
-          ("statusCode" in error &&
-            typeof error.statusCode === "number" &&
-            error.statusCode >= 500 &&
-            error.statusCode < 600)
-        );
-
-        if (!retryable) throw error;
-
-        // the backend may have saved the batch before the response was lost.
-        return save();
-      });
-
       signal.throwIfAborted();
 
       // match the receipt to the batch before the loop acts on it.
@@ -64,6 +40,31 @@ export function createAgentMemoryStore(input: {
         receipt.messages.some(({ id }, index) => id !== messages[index]?.id)
       ) {
         throw new Error("Agent message receipt does not match the saved batch");
+      }
+
+      return receipt;
+    },
+
+    async upsertNote(note: Omit<AgentMemoryInput, "memoryId">) {
+      signal.throwIfAborted();
+
+      // keep one id for the note even if the request needs a retry.
+      const memoryId = randomUUID();
+      const receipt = await retryExecutionWrite(
+        () =>
+          upsertAgentMemory({
+            ...note,
+            executionId,
+            workerId,
+            leaseToken,
+            memoryId,
+          }),
+        signal,
+      );
+      signal.throwIfAborted();
+
+      if (receipt.memoryId !== memoryId) {
+        throw new Error("Agent memory receipt does not match the saved note");
       }
 
       return receipt;
