@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "bun --watch index.ts",
     "start": "bun index.ts",
-    "build": "bun build index.ts --target=bun --outdir=dist",
+    "worker": "bun worker.ts",
+    "maintenance": "bun maintenance.ts",
+    "build": "bun build index.ts worker.ts maintenance.ts --target=bun --outdir=dist",
     "test": "bun test",
     "check-types": "bunx tsc --noEmit -p tsconfig.json",
     "typecheck": "bun run check-types"
@@ -19,7 +21,9 @@
     "typescript": "^7"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1186.0",
     "@openrouter/sdk": "^1.5.144",
+    "@repo/db": "workspace:*",
     "axios": "^1.21.1",
     "bullmq": "^6.7.10",
     "dotenv": "^18.0.10",
