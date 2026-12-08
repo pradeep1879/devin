@@ -78,7 +78,6 @@ export const env = {
 
   e2bApiKey: required("E2B_API_KEY"),
 
-  agentUrl: required("AGENT_URL"),
   agentSecret: required("AGENT_SECRET"),
 
   redisUrl: required("QUEUE_REDIS_URL"),
