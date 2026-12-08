@@ -1,15 +1,35 @@
 import { Router } from "express";
 
 import { requireWorker } from "../modules/agent-run/execution.middleware.ts";
-import { runInternalRouter } from "../modules/runs/run.internal-routes.ts";
-import { exportSandboxCheckpointController, prepareExecutionSandboxController, stopExecutionSandboxController } from "../modules/sandbox/sandbox.internal-controller.ts";
+import { pauseExecutionForApprovalController } from "../modules/agent-run/execution-approval.internal-controller.ts";
+import {
+  cleanupExpiredSandboxController,
+  exportSandboxCheckpointController,
+  prepareExecutionSandboxController,
+  stopExecutionSandboxController,
+} from "../modules/sandbox/sandbox.internal-controller.ts";
+
+const executionRoutes = Router();
+executionRoutes.post(
+  "/:executionId/pause-for-approval",
+  pauseExecutionForApprovalController,
+);
+executionRoutes.post(
+  "/:executionId/sandbox/prepare",
+  prepareExecutionSandboxController,
+);
+executionRoutes.post(
+  "/:executionId/sandbox/checkpoint",
+  exportSandboxCheckpointController,
+);
+executionRoutes.post(
+  "/:executionId/sandbox/stop",
+  stopExecutionSandboxController,
+);
+executionRoutes.post(
+  "/:executionId/sandbox/cleanup-expired",
+  cleanupExpiredSandboxController,
+);
 
 export const internalRouter = Router();
-
-// Put the auth check here so every execution endpoint goes through it.
-internalRouter.use("/executions", requireWorker, runInternalRouter);
-
-runInternalRouter.post("/:executionId/sandbox/prepare", prepareExecutionSandboxController);
-
-runInternalRouter.post("/:executionId/sandbox/checkpoint", exportSandboxCheckpointController)
-runInternalRouter.post("/:executionId/sandbox/stop", stopExecutionSandboxController)
+internalRouter.use("/executions", requireWorker, executionRoutes);
