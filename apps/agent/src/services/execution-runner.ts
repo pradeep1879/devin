@@ -8,6 +8,7 @@ type RunExecutionInput = {
   signal: AbortSignal;
   memory: Parameters<typeof runAgentLoop>[0]["memory"];
   lease: Parameters<typeof runAgentLoop>[0]["lease"];
+  onStreamEvent?: Parameters<typeof runAgentLoop>[0]["onStreamEvent"];
   sandbox?: {
     providerSandboxId: string;
     workingDirectory: string;
@@ -17,7 +18,14 @@ type RunExecutionInput = {
 export async function runExecution(
   input: RunExecutionInput,
 ): Promise<AgentLoopResult> {
-  const { context, signal, memory, lease, sandbox: target } = input;
+  const {
+    context,
+    signal,
+    memory,
+    lease,
+    onStreamEvent,
+    sandbox: target,
+  } = input;
   signal.throwIfAborted();
 
   if (context.mode === "resume" && !target) {
@@ -37,6 +45,7 @@ export async function runExecution(
     workspace,
     signal,
     lease,
+    onStreamEvent,
   });
   signal.throwIfAborted();
 
