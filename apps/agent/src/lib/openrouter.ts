@@ -10,29 +10,75 @@ const openRouter = new OpenRouter({
 
 const MODEL_REQUEST_TIMEOUT_MS = 60_000;
 
+
+
 export async function callAgentModel(
   modelInput: ReturnType<typeof buildModelInput>,
   signal: AbortSignal,
+  onTextDelta?: (delta: string, signal: AbortSignal) => void | Promise<void>,
 ): Promise<OpenResponsesResult> {
-  // stop waiting if the worker loses its lease or the call takes too long.
   const requestSignal = AbortSignal.any([
     signal,
     AbortSignal.timeout(MODEL_REQUEST_TIMEOUT_MS),
   ]);
   requestSignal.throwIfAborted();
 
-  let response: OpenResponsesResult;
+  const options = {
+    signal: requestSignal,
+    retries: { strategy: "none" as const },
+  };
+
+  let response: OpenResponsesResult | undefined;
+
   try {
-    response = await openRouter.responses.send(
-      { responsesRequest: { ...modelInput, stream: false } },
-      {
-        signal: requestSignal,
-        // a silent retry can send the same model request twice.
-        retries: { strategy: "none" },
-      },
-    );
+    if (onTextDelta) {
+      const stream = await openRouter.responses.send(
+        { responsesRequest: { ...modelInput, stream: true } },
+        options,
+      );
+
+      const assistantMessageIds = new Set<string>();
+
+      for await (const event of stream) {
+        requestSignal.throwIfAborted();
+
+        if (event.type === "response.completed") {
+          response = event.response;
+          break;
+        }
+
+        if (
+          event.type === "response.failed" ||
+          event.type === "response.incomplete" ||
+          event.type === "error"
+        ) {
+          break;
+        }
+
+        if (event.type === "response.output_item.added") {
+          const { item } = event;
+          if (
+            item.type === "message" &&
+            item.role === "assistant" &&
+            item.phase !== "commentary"
+          ) {
+            assistantMessageIds.add(item.id);
+          }
+        } else if (
+          event.type === "response.output_text.delta" &&
+          assistantMessageIds.has(event.itemId) &&
+          event.delta
+        ) {
+          await onTextDelta(event.delta, requestSignal);
+        }
+      }
+    } else {
+      response = await openRouter.responses.send(
+        { responsesRequest: { ...modelInput, stream: false } },
+        options,
+      );
+    }
   } catch (error) {
-    // keep the original lease or timeout reason if the sdk wraps it.
     requestSignal.throwIfAborted();
 
     if (error instanceof OpenRouterError) {
@@ -41,12 +87,11 @@ export async function callAgentModel(
 
     throw new Error("OpenRouter model request failed");
   }
+
   requestSignal.throwIfAborted();
 
-  if (response.status !== "completed") {
-    throw new Error(
-      `OpenRouter returned ${response.status} for the model turn`,
-    );
+  if (!response || response.status !== "completed") {
+    throw new Error("OpenRouter did not complete the model turn");
   }
 
   return response;
