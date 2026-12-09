@@ -1,4 +1,5 @@
 import express from "express";
+import { streamRunEventsController } from "./src/streaming/run-stream.controller";
 
 const app = express();
 
@@ -23,7 +24,7 @@ app.post("/api/execute", (_req, res) => {
   });
 });
 
-
+app.get("/api/v1/runs/:runId/events", streamRunEventsController);
 
 app.listen(PORT, () => {
   console.log(`Agent Swarm running on port ${PORT}`);
