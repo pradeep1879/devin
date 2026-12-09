@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type {
   FunctionCallItem,
   InputsUnion1,
@@ -13,6 +15,7 @@ import { createContextCompactor } from "./context/context-compaction.ts";
 import { loadRunToolCallIds } from "./context/context-compaction.repository.ts";
 import { invokeAgentModel } from "./execution/model-invocation.service.ts";
 import type { createAgentMemoryStore } from "./memory/agent-memory.ts";
+import type { RunStreamEvent } from "./streaming/run-stream.repository.ts";
 import {
   executeToolCall,
   type ToolCallResult,
@@ -65,6 +68,12 @@ export type AgentLoopResult =
       transcript: InputsUnion1[];
     };
 
+type TextStreamEvent = Extract<
+  RunStreamEvent,
+  { type: "text.delta" | "text.reset" }
+>;
+
+
 export async function runAgentLoop(input: {
   context:
     | AgentLoopContext
@@ -84,8 +93,12 @@ export async function runAgentLoop(input: {
   signal: AbortSignal;
   memory: ReturnType<typeof createAgentMemoryStore>;
   lease: Parameters<typeof createContextCompactor>[1];
+  onStreamEvent?: (
+    event: TextStreamEvent,
+    signal: AbortSignal,
+  ) => void | Promise<void>;
 }): Promise<AgentLoopResult> {
-  const { context, workspace, signal, memory, lease } = input;
+  const { context, workspace, signal, memory, lease, onStreamEvent } = input;
   signal.throwIfAborted();
 
   const registry = createToolRegistry(
@@ -277,11 +290,23 @@ export async function runAgentLoop(input: {
     if (pendingCalls.length) await compactor.completeToolBatch();
 
     signal.throwIfAborted();
+    const turnId = randomUUID();
+    let streamedText = false;
+
     const response = await invokeAgentModel(
       modelInput,
       lease,
       "AGENT_STEP",
       signal,
+      onStreamEvent
+        ? async (text, modelSignal) => {
+            await onStreamEvent(
+              { type: "text.delta", turnId, text },
+              modelSignal,
+            );
+            streamedText = true;
+          }
+        : undefined,
     );
     pendingCalls = response.output.filter(
       (item) => item.type === "function_call",
@@ -292,6 +317,10 @@ export async function runAgentLoop(input: {
         status: "completed",
         reply: extractFinalAssistantText(response.output),
       };
+    }
+
+    if (streamedText) {
+      await onStreamEvent?.({ type: "text.reset", turnId }, signal);
     }
 
     // leave a turn for the model to read the tool results.
