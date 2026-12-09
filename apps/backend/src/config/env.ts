@@ -83,6 +83,8 @@ export const env = {
   redisUrl: required("QUEUE_REDIS_URL"),
   projectGitStorageDir :required("PROJECT_GIT_STORAGE_DIR"),
 
+  runStreamTokenSecret: required("RUN_STREAM_TOKEN_SECRET"),
+
   // Keep the exact configured bytes: whitespace can be part of a webhook secret.
   githubWebhookSecret: requiredExact("GITHUB_WEBHOOK_SECRET"),
   upstashRedisRestUrl: required("UPSTASH_REDIS_REST_URL"),
