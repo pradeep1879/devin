@@ -24,6 +24,8 @@ import {
   type ExecutionOutcome,
 } from "./execution-helper.ts";
 import { createAgentMemoryStore } from "../memory/agent-memory.ts";
+import type Redis from "ioredis";
+import { publishRunStreamEvent, type RunStreamEvent } from "../streaming/run-stream.repository.ts";
 
 const claimConfigSchema = z.object({
   workspaceStart: workspaceStartSchema.optional(),
@@ -42,6 +44,7 @@ type JobOutcome =
 export async function processExecutionJob(
   job: { name: string; data: unknown },
   workerId: string,
+  streamRedis?: Redis,
 ) {
   if (job.name !== "execute") {
     throw new Error(`Unsupported agent job: ${job.name}`);
@@ -52,14 +55,35 @@ export async function processExecutionJob(
 
   if (!claim.claimed) return { status: "skipped" as const };
 
+  const { runId } = claim;
   const isChild = claim.parentExecutionId !== null;
   const lease = { workerId, leaseToken: claim.leaseToken };
   const heartbeat = startExecutionHeartbeat({ executionId, ...lease });
   const { signal } = heartbeat;
 
   const memory = createAgentMemoryStore({ executionId, ...lease, signal });
-
+  
   const request = { executionId, signal };
+  let streamWriteFailed = false;
+
+  async function emitRunEvent(
+    event: RunStreamEvent,
+    eventSignal: AbortSignal = signal,
+  ): Promise<void> {
+    if (isChild || !streamRedis || streamWriteFailed || eventSignal.aborted) {
+      return;
+    }
+
+    try {
+      await publishRunStreamEvent(streamRedis, runId, event);
+    } catch {
+      streamWriteFailed = true;
+      console.warn("Run stream publication failed", {
+        runId,
+        eventType: event.type,
+      });
+    }
+  }
 
   const failureOutcome = (error: unknown): ExecutionOutcome => ({
     errorCode: "EXECUTION_FAILED",
@@ -77,17 +101,14 @@ export async function processExecutionJob(
     if (
       context.mode !== "fresh" &&
       (workspaceStart?.commitSha !== context.config.workspaceStart?.commitSha ||
-        workspaceStart?.revisionId !==
-          context.config.workspaceStart?.revisionId)
+        workspaceStart?.revisionId !== context.config.workspaceStart?.revisionId)
     ) {
-      throw new Error(
-        "Resume context does not match the claimed workspace revision",
-      );
+      throw new Error("Resume context does not match the claimed workspace revision");
     }
 
     const usesGitWorkspace = Boolean(workspaceStart);
 
-    // prepare can acquire the workspace before its response comes back.
+    // A failed prepare request can still have acquired the workspace.
     canFinalize = !usesGitWorkspace;
     const prepared = usesGitWorkspace
       ? await callBackendExecutionApi(
@@ -113,6 +134,8 @@ export async function processExecutionJob(
         lease: { executionId, ...lease },
         memory,
         signal,
+        onStreamEvent:
+          !isChild && streamRedis?.status === "ready" ? emitRunEvent : undefined,
         sandbox: prepared && {
           providerSandboxId: prepared.providerSandboxId,
           workingDirectory: prepared.workingDirectory,
@@ -138,7 +161,6 @@ export async function processExecutionJob(
             action: "pause-for-approval",
             body: {
               ...session,
-              // make the id once so a retry can use the same request.
               approvalId: randomUUID(),
               approval: result.approval,
               transcript: result.transcript,
@@ -150,13 +172,13 @@ export async function processExecutionJob(
       }
     } catch (error) {
       signal.throwIfAborted();
-      // bash uses an aggregate error when command cleanup is uncertain.
+
+      // Bash uses an aggregate error when command cleanup is uncertain.
       if (error instanceof AggregateError) throw error;
       outcome = failureOutcome(error);
     }
 
     if (session) {
-      // save the draft before stopping its sandbox.
       await callBackendExecutionApi(
         { ...request, action: "sandbox/checkpoint", body: session },
         (data) => checkpointResultSchema.parse(data),
@@ -178,7 +200,6 @@ export async function processExecutionJob(
     if (!canFinalize || signal.aborted) throw error;
     outcome = failureOutcome(error);
   } finally {
-    // yield and completion clear the lease themselves.
     await heartbeat.stop();
   }
 
@@ -186,11 +207,13 @@ export async function processExecutionJob(
 
   if ("delegation" in outcome) {
     const { delegation } = outcome;
-    // any parent sandbox has been checkpointed and stopped before the child starts.
     const receipt = await retryExecutionWrite(
       () => activateDelegatedTask(delegation),
       signal,
     );
+
+    await emitRunEvent({ type: "waiting_for_child" });
+
     return {
       status: "waiting_for_child" as const,
       childExecutionId: receipt.executionId,
@@ -210,6 +233,11 @@ export async function processExecutionJob(
       throw new Error("Pause response does not match the requested approval");
     }
 
+    await emitRunEvent({
+      type: "waiting_for_approval",
+      approvalId: receipt.approvalId,
+    });
+
     return {
       status: "waiting_for_approval" as const,
       approvalId: receipt.approvalId,
@@ -225,10 +253,12 @@ export async function processExecutionJob(
             summary: "The child agent could not finish its task.",
           }
         : { status: "completed" as const, summary: outcome.reply };
+
     const receipt = await retryExecutionWrite(
       () => finishChildExecution({ executionId, ...lease, result }),
       signal,
     );
+
     return {
       status: "child_finished" as const,
       resumeExecutionId: receipt.resumeExecutionId,
@@ -243,11 +273,10 @@ export async function processExecutionJob(
     );
 
     if (!failure.failed) {
-      throw new Error(
-        "Execution lease was lost before failure could be recorded",
-      );
+      throw new Error("Execution lease was lost before failure could be recorded");
     }
 
+    await emitRunEvent({ type: "failed", errorCode: failure.errorCode });
     throw new Error(message);
   }
 
@@ -258,10 +287,13 @@ export async function processExecutionJob(
   );
 
   if (!completion.completed) {
-    throw new Error(
-      "Execution lease was lost before completion could be recorded",
-    );
+    throw new Error("Execution lease was lost before completion could be recorded");
   }
+
+  await emitRunEvent({
+    type: "completed",
+    finalMessageId: completion.finalMessageId,
+  });
 
   return {
     status: "completed" as const,
