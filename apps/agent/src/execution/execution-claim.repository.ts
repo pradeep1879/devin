@@ -158,6 +158,7 @@ export async function claimExecution(input: {
 
     return {
       claimed: true as const,
+      runId: execution.runId,
       parentExecutionId: execution.parentExecutionId,
       leaseToken: execution.leaseToken.toString(),
       effectiveConfig: execution.effectiveConfig,

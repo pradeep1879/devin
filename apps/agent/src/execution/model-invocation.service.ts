@@ -10,6 +10,7 @@ export async function invokeAgentModel(
   lease: ExecutionLease,
   purpose: "AGENT_STEP" | "SUMMARY",
   signal: AbortSignal,
+  onTextDelta?: Parameters<typeof callAgentModel>[2],
 ) {
   const invocation = {
     id: randomUUID(),
@@ -21,7 +22,7 @@ export async function invokeAgentModel(
 
   let response: Awaited<ReturnType<typeof callAgentModel>>;
   try {
-    response = await callAgentModel(modelInput, signal);
+    response = await callAgentModel(modelInput, signal, onTextDelta);
   } catch (error) {
     if (!signal.aborted) {
       try {
@@ -51,9 +52,11 @@ export async function invokeAgentModel(
     cachedInputTokens: usage?.inputTokensDetails?.cachedTokens,
     cost: usage?.cost,
   };
+
   await retryExecutionWrite(
     () => saveModelInvocation(lease, completed),
     signal,
   );
+
   return response;
 }
