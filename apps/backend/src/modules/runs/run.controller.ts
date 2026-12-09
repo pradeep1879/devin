@@ -4,6 +4,7 @@ import { z } from "zod";
 import { approveExecutionAndResume } from "../agent-run/execution-approval.service.ts";
 import { getRun } from "./run.service.ts";
 import { runIdSchema } from "./run.validation.ts";
+import { issueRunStreamToken } from "./run-stream-token.service.ts";
 
 const approvalDecisionSchema = z.object({
   decision: z.literal("approve"),
@@ -58,6 +59,34 @@ export async function approveRunController(
       success: true,
       data: result,
     });
+  } catch (error) {
+    next(error);
+  }
+}
+
+
+export async function issueRunStreamTokenController(
+  request: Request<{ runId: string }>,
+  response: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const userId = response.locals.authSession?.user?.id;
+    if (!userId) {
+      throw new ApiError(401, "Authentication required");
+    }
+
+    const runId = runIdSchema.safeParse(request.params.runId);
+    if (!runId.success) {
+      throw new ApiError(400, "Invalid run ID");
+    }
+
+    const token = await issueRunStreamToken(userId, runId.data);
+
+    response
+      .set("Cache-Control", "no-store")
+      .status(200)
+      .json({ success: true, data: { token } });
   } catch (error) {
     next(error);
   }
