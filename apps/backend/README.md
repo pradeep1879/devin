@@ -77,3 +77,17 @@ Keep the same `clientMessageId` when retrying the same text. A new submission re
 Submission locks the owned conversation and atomically saves the user message, main agent/workspace bootstrap when needed, run, root task, execution, `run.queued` event, and outbox record. The API performs no model calls or sandbox provisioning. The dispatcher and worker must consume the outbox work to advance a queued run.
 
 Run unit checks with `bun test ./test/unit`. The tests in `test/integration/conversation-runs.test.ts` additionally cover real PostgreSQL locking, concurrent retries, rollback, and authenticated HTTP routes. They are skipped unless `RUN_DISPOSABLE_DB_TESTS=1` and both `CONVERSATION_TEST_DATABASE_URL` and `DATABASE_URL` explicitly point to the same disposable database with the Prisma schema installed. Never use the normal development or production database for these tests.
+
+## Execution ownership
+
+Backend accepts authenticated conversation messages, creates executions, and
+dispatches PostgreSQL outbox events to BullMQ. The Agent worker claims those
+jobs and saves execution data with the shared Prisma client. Backend still serves
+run and message reads and handles user approvals, Git workspaces, and E2B
+preparation, checkpointing, stop, and cleanup.
+
+Run expired-lease maintenance with `bun run maintenance` from `apps/agent`.
+Set the same `DATABASE_URL` for both applications. Backend no longer needs
+`AGENT_URL`. To include the real BullMQ integration tests on a disposable
+Redis instance, set `DELEGATION_TEST_REDIS_URL` to the same URL as
+`QUEUE_REDIS_URL` in addition to the disposable PostgreSQL settings above.

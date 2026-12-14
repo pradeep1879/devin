@@ -54,7 +54,7 @@ test("creation checks project ownership and selects JSON-safe public metadata", 
 
   expect(db.calls.project.findFirst).toHaveBeenCalledWith({
     where: { id: projectId, userId },
-    select: { id: true },
+    select: { id: true, source: true, currentCommit: true },
   });
   expect(db.calls.conversation.create).toHaveBeenCalledWith({
     data: { projectId, title: "Build authentication" },

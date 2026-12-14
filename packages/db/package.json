@@ -4,7 +4,10 @@
   "type": "module",
   "private": true,
   "exports": {
-    ".": "./client.ts"
+    ".": "./client.ts",
+    "./execution-contracts": "./execution-contracts.ts",
+    "./execution-checkpoint": "./execution-checkpoint.ts",
+    "./workspace-start": "./workspace-start.ts"
   },
   "scripts": {
     "generate": "bunx prisma generate --config prisma7.config.ts",
@@ -26,6 +29,7 @@
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "7",
     "dotenv": "^18.0.10",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
   }
 }

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "bun --watch index.ts",
     "start": "bun index.ts",
-    "build": "bun build index.ts --target=bun --outdir=dist",
+    "build": "bun build index.ts src/entrypoints/dispatcher.ts --target=bun --outdir=dist",
     "test": "bun test",
     "check-types": "bunx tsc --noEmit -p tsconfig.json",
     "typecheck": "bun run check-types"
@@ -19,14 +19,11 @@
   },
   "dependencies": {
     "@better-auth/prisma-adapter": "^1.7.28",
-    "@e2b/code-interpreter": "^2.9.1",
     "@octokit/types": "^18.0.0",
     "@repo/db": "workspace:*",
-    "@types/axios": "^0.9.36",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@upstash/redis": "^1.41.1",
-    "axios": "^1.21.1",
     "better-auth": "^1.7.28",
     "bullmq": "^6.7.10",
     "cors": "^2.8.6",
