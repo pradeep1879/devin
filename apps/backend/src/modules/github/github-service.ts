@@ -179,3 +179,34 @@ export const syncInstallationRepositories = async (
     repositoryCount: repositories.length
   }
 }
+
+export async function getUserInstallations(userId: string) {
+  const installations = await prisma.githubInstallation.findMany({
+    where: {
+      userId,
+    },
+    include: {
+      _count: {
+        select: {
+          repositories: {
+            where: {
+              isAccessible: true,
+            },
+          },
+        },
+      },
+    },
+    orderBy: {
+      updatedAt: "desc",
+    },
+  });
+
+  return installations.map(
+    ({ installationId, accountId, _count, ...fields }) => ({
+      ...fields,
+      installationId: installationId.toString(),
+      accountId: accountId.toString(),
+      repositoryCount: _count.repositories,
+    })
+  );
+}
