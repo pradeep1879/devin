@@ -37,7 +37,6 @@ export async function startGitHubInstallation(userId: string) {
   return { url };
 }
 
-
 export const completeGithubInstallation = async (
   installationId: number,
   state: string
@@ -319,3 +318,4 @@ export async function refreshUserGitHubInstallation(
     repositoryCount: result.repositoryCount,
   };
 }
+
