@@ -266,3 +266,56 @@ export async function getUserRepositories(
     })
   );
 }
+
+
+export async function refreshUserGitHubInstallation(
+  userId: string,
+  installationId: number
+) {
+  if(!Number.isSafeInteger(installationId) || installationId <= 0){
+    throw new ApiError(400, "Invalid installation ID");
+  }
+
+  const installation = await prisma.githubInstallation.findUnique({
+    where: {
+      installationId: BigInt(installationId),
+    },
+  });
+
+  if(!installation || installation.userId !== userId){
+    throw new ApiError(404, "Installation not found");
+  }
+
+  if(installation.status !== "ACTIVE"){
+    throw new ApiError(409, "Installation is not active");
+  }
+
+  const { data } = await githubApp.octokit.request(
+    "GET /app/installations/{installation_id}",
+    {
+      installation_id: installationId,
+    }
+  );
+
+  if(!data.account || BigInt(data.account.id) !== installation.accountId){
+    throw new ApiError(409, "Installation verification failed");
+  }
+
+  const result = await syncInstallationRepositories(
+    installationId
+  );
+
+  await prisma.githubInstallation.update({
+    where: {
+      id: installation.id,
+    },
+    data: {
+      repositorySelection: data.repository_selection,
+    },
+  });
+
+  return {
+    installationId: installationId.toString(),
+    repositoryCount: result.repositoryCount,
+  };
+}
