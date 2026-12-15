@@ -23,9 +23,6 @@ export async function getInstallationRepositories(
   );
 }
 
-
-
-
 export async function startGitHubInstallation(userId: string) {
   const state = randomBytes(32).toString("hex");
 
@@ -115,5 +112,70 @@ export const completeGithubInstallation = async (
   return {
     installationId: installation.installationId.toString(),
     accountLogin: installation.accountLogin
+  }
+}
+
+export const syncInstallationRepositories = async (
+  installationId: number
+) => {
+  const installation = await prisma.githubInstallation.findUnique({
+    where:{ installationId }
+  });
+
+  if(!installation || installation.status !== "ACTIVE"){
+    throw new ApiError(400, "This github installation is not active or invalid")
+  }
+
+  const repositories = await getInstallationRepositories(installationId);
+
+  const repositoryIds = repositories.map((repo) => BigInt(repo.id));
+
+  await prisma.$transaction(async(tx) => {
+    for(const repo of repositories){
+      const fields = {
+        repositoryId: BigInt(repo.id),
+        name: repo.name,
+        owner: repo.owner.login,
+        fullName: repo.full_name,
+        description: repo.description ?? null,
+        language: repo.language ?? null,
+        defaultBranch: repo.default_branch ?? null,
+        cloneUrl: repo.clone_url,
+        htmlUrl: repo.html_url,
+        isPrivate: repo.private,
+        visibility:
+          repo.visibility ?? (repo.private ? "private" : "public"),
+        isAccessible: true,
+      };
+
+      await tx.githubRepository.upsert({
+        where: {
+          repositoryId_githubInstallationId: {
+            repositoryId: BigInt(repo.id),
+            githubInstallationId: installation.id,
+          },
+        },
+        create: {
+          ...fields,
+          githubInstallationId: installation.id,
+        },
+        update: fields,
+      })
+    }
+    //every repository belonging to that installation is marked inaccessible.
+    await tx.githubRepository.updateMany({
+      where:{
+        githubInstallationId: installation.id,
+        ...(repositoryIds.length > 0 ? { repositoryId: { notIn: repositoryIds}} : {})
+      },
+      data:{
+        isAccessible: false
+      }
+    });
+  });
+
+
+  return {
+    repositoryCount: repositories.length
   }
 }
