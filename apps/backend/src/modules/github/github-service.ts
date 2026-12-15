@@ -210,3 +210,59 @@ export async function getUserInstallations(userId: string) {
     })
   );
 }
+
+
+export async function getUserRepositories(
+  userId: string,
+  filters: {
+    search?: string;
+    visibility?: "public" | "private";
+  } = {}
+) {
+  const repositories = await prisma.githubRepository.findMany({
+    where: {
+      isAccessible: true,
+
+      installation: {
+        userId,
+        status: "ACTIVE",
+      },
+
+      visibility: filters.visibility,
+
+      fullName: filters.search
+        ? {
+            contains: filters.search,
+            mode: "insensitive",
+          }
+        : undefined,
+    },
+
+    include: {
+      installation: {
+        select: {
+          installationId: true,
+          accountLogin: true,
+          accountType: true,
+          status: true,
+          htmlUrl: true,
+        },
+      },
+    },
+
+    orderBy: {
+      name: "asc",
+    },
+  });
+
+  return repositories.map(
+    ({ repositoryId, installation, ...fields }) => ({
+      ...fields,
+      repositoryId: repositoryId.toString(),
+      installation: {
+        ...installation,
+        installationId: installation.installationId.toString(),
+      },
+    })
+  );
+}
