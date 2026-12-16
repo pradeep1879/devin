@@ -1,167 +1,156 @@
+import { prisma } from "@repo/db";
 import { randomUUID } from "node:crypto";
-import { prisma } from "../../infra/database/client.ts";
-import { ApiError } from "../../shared/errors/application-error.ts";
-import type {
-  CreateProjectInput,
-  UpdateProjectInput,
-} from "./project.validation.ts";
-import { importProjectRepository } from "../../infra/git/project-git.repository.ts";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-export async function createProject(userId: string, input: CreateProjectInput) {
+import {
+  cloneRepository,
+  createGitBundle,
+  initializeRepository,
+  uploadBundle,
+} from "./project.storage";
+
+export class ProjectNotFoundError extends Error {}
+
+export async function importGithubProject(
+  userId: string,
+  repositoryId: string
+) {
   const repository = await prisma.githubRepository.findFirst({
     where: {
-      id: input.githubRepositoryId,
+      id: repositoryId,
       isAccessible: true,
       installation: {
         userId,
         status: "ACTIVE",
       },
     },
-    select: {
-      id: true,
-      cloneUrl: true,
-      defaultBranch: true,
-      installation: {
-        select: { installationId: true },
-      },
+    include: {
+      installation: true,
     },
   });
 
   if (!repository) {
-    throw new ApiError(404, "GitHub repository not found or not accessible");
+    throw new ProjectNotFoundError("Repository not found or inaccessible");
   }
 
-  const githubBranch = input.githubBranch ?? repository.defaultBranch;
+  const projectId = randomUUID(); // we need the projectId before creating the database record to construct the S3 storage key.
 
-  if (!githubBranch) {
-    throw new ApiError(400, "Select a GitHub branch to import");
+  const tempDirectory = await mkdtemp( // creates a unique temporary directory.
+    join(tmpdir(), "cloud-agent-")
+  );
+
+  const repositoryPath = join(tempDirectory, "repository");
+  const bundlePath = join(tempDirectory, "project.bundle");
+
+  try {
+    const branchName = await cloneRepository(
+      repository.cloneUrl,
+      Number(repository.installation.installationId),
+      repositoryPath
+    );
+
+    const commit = await createGitBundle(
+      repositoryPath,
+      bundlePath
+    );
+
+    const storageKey = await uploadBundle(
+      bundlePath,
+      `projects/${projectId}/base/${commit}.bundle`
+    );
+
+    const project = await prisma.project.create({
+      data: {
+        id: projectId,
+        name: repository.name,
+        source: "GITHUB",
+        userId,
+        githubRepositoryId: repository.id,
+        githubBranch: branchName,
+        currentCommit: commit,
+        storageKey,
+      },
+    });
+
+    return project;
+  } finally {
+    await rm(tempDirectory, {
+      recursive: true,
+      force: true,
+    }).catch(console.error);
   }
+}
 
-  // pick the id now so git and postgres use the same project id.
+
+export async function createEmptyProject(
+  userId: string,
+  name: string
+) {
   const projectId = randomUUID();
 
-  const { commitSha } = await importProjectRepository({
-    projectId,
-    cloneUrl: repository.cloneUrl,
-    branch: githubBranch,
-    installationId: repository.installation.installationId,
-  });
+  const tempDirectory = await mkdtemp(
+    join(tmpdir(), "cloud-agent-")
+  );
 
+  const repositoryPath = join(
+    tempDirectory,
+    "repository"
+  );
 
-  return prisma.project.create({
-    data: {
-      id: projectId,
-      name: input.name,
-      description: input.description,
-      source: "GITHUB",
-      userId,
-      githubRepositoryId: repository.id,
-      githubBranch,
-      currentCommit: commitSha,
-    },
-  });
+  const bundlePath = join(
+    tempDirectory,
+    "project.bundle"
+  );
+
+  try {
+    await initializeRepository(repositoryPath);
+
+    const commit = await createGitBundle(
+      repositoryPath,
+      bundlePath
+    );
+
+    const storageKey = await uploadBundle(
+      bundlePath,
+      `projects/${projectId}/base/${commit}.bundle`
+    );
+
+    return await prisma.project.create({
+      data: {
+        id: projectId,
+        userId,
+        name,
+        source: "EMPTY",
+        currentCommit: commit,
+        storageKey,
+      },
+    });
+  } finally {
+    await rm(tempDirectory, {
+      recursive: true,
+      force: true,
+    }).catch(console.error);
+  }
 }
 
-export async function getProjects(userId: string) {
-  const projects = await prisma.project.findMany({
+export async function getUserProjects(userId: string) {
+  return await prisma.project.findMany({
     where: {
       userId,
-    },
-    include: {
-      githubRepository: {
-        select: {
-          id: true,
-          name: true,
-          cloneUrl: true,
-          owner: true,
-          fullName: true,
-          description: true,
-          language: true,
-          defaultBranch: true,
-          htmlUrl: true,
-          isPrivate: true,
-          isAccessible: true,
-        },
-      },
     },
     orderBy: {
-      createdAt: "desc",
+      updatedAt: "desc",
     },
   });
-
-  return projects;
 }
 
-export async function getProjectById(userId: string, projectId: string) {
-  const project = await prisma.project.findFirst({
-    where: {
-      id: projectId,
-      userId,
-    },
-    include: {
-      githubRepository: {
-        select: {
-          id: true,
-          name: true,
-          owner: true,
-          fullName: true,
-          description: true,
-          language: true,
-          defaultBranch: true,
-          htmlUrl: true,
-          cloneUrl: true,
-          isPrivate: true,
-          isAccessible: true,
-        },
-      },
-      agentRuns: {
-        orderBy: {
-          createdAt: "desc",
-        },
-      },
-    },
-  });
-
-  if (!project) {
-    throw new Error("Project not found");
-  }
-
-  return project;
-}
-
-export async function updateProject(
+export async function getProjectById(
   userId: string,
-  projectId: string,
-  input: UpdateProjectInput,
+  projectId: string
 ) {
-  const existingProject = await prisma.project.findFirst({
-    where: {
-      id: projectId,
-      userId,
-    },
-  });
-
-  if (!existingProject) {
-    throw new Error("Project not found");
-  }
-
-  if (input.githubBranch && existingProject.source !== "GITHUB") {
-    throw new Error("Branch can only be updated for GitHub projects");
-  }
-
-  return prisma.project.update({
-    where: {
-      id: projectId,
-    },
-    data: input,
-    include: {
-      githubRepository: true,
-    },
-  });
-}
-
-export async function deleteProject(userId: string, projectId: string) {
-  const project = await prisma.project.findFirst({
+  const project = await prisma.project.findUnique({
     where: {
       id: projectId,
       userId,
@@ -169,14 +158,8 @@ export async function deleteProject(userId: string, projectId: string) {
   });
 
   if (!project) {
-    throw new Error("Project not found");
+    throw new ProjectNotFoundError("Project not found");
   }
-
-  await prisma.project.delete({
-    where: {
-      id: projectId,
-    },
-  });
 
   return project;
 }
