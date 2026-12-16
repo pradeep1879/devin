@@ -1,7 +1,5 @@
 import { Router } from "express";
 import type { ErrorRequestHandler } from "express";
-import { z } from "zod";
-
 import {
   importGithubProject,
   createEmptyProject,
@@ -10,6 +8,7 @@ import {
   ProjectNotFoundError,
 } from "./project.service";
 import { requireAuth } from "../../http/middleware/require-user";
+import { createProjectSchema, importProjectSchema, projectIdSchema } from "./project.validation";
 
 
 
@@ -17,15 +16,6 @@ const projectRouter = Router();
 
 projectRouter.use(requireAuth);
 
-const importProjectSchema = z.object({
-  repositoryId: z.string().uuid(),
-});
-
-const createProjectSchema = z.object({
-  name: z.string().trim().min(1).max(100),
-});
-
-const projectIdSchema = z.string().uuid();
 
 projectRouter.post("/import", async (req, res) => {
   const parsed = importProjectSchema.safeParse(req.body);
@@ -112,6 +102,8 @@ const handleProjectError: ErrorRequestHandler = (
     message: "Project operation failed",
   });
 };
+
+
 
 projectRouter.use(handleProjectError);
 
