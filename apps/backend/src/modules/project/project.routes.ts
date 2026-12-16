@@ -87,6 +87,7 @@ const handleProjectError: ErrorRequestHandler = (
   res,
   next
 ) => {
+  console.error("Project error:", error.name, error.message);
   if (res.headersSent) {
     return next(error);
   }

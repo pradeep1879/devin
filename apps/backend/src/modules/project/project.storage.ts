@@ -13,6 +13,15 @@ const s3 = new S3Client({
   region: env.awsRegion,
 });
 
+
+console.log("S3 configuration:", {
+  configuredRegion: env.awsRegion,
+  configuredBucket: env.awsS3Bucket,
+  processRegion: process.env.AWS_REGION,
+  processBucket: process.env.AWS_S3_BUCKET,
+});
+
+console.log("S3 resolved region:", await s3.config.region());
 //executes the specified executable directly, passing arguments separately.
 const execFileAsync = promisify(execFile);
 
