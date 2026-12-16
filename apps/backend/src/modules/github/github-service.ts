@@ -1,13 +1,21 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { redis } from "../../infra/redis/connection";
 import { env } from "../../config/env";
 
-import { getInstallationOctokit, githubApp } from "./github-client"
+import { getGitHubUserAccessToken, getInstallationOctokit, githubApp } from "./github-client"
 import { ApiError } from "../../shared/errors/application-error";
 import { prisma } from "@repo/db";
+import { Octokit } from "octokit";
 
 const STATE_PREFIX = "github:install:";
 const STATE_TTL = 600; // 10 minutes
+
+
+type GitHubAuthorizationState = {
+  userId: string;
+  installationId: number;
+  codeVerifier: string;
+};
 
 
 export async function getInstallationRepositories(
@@ -37,23 +45,20 @@ export async function startGitHubInstallation(userId: string) {
   return { url };
 }
 
-export const completeGithubInstallation = async (
+const saveVerifiedInstallation = async (
   installationId: number,
-  state: string
+  userId: string,
+  githubUserId: number
 ) => {
-  if(!Number.isSafeInteger(installationId) || installationId <= 0 || !/^[a-f0-9]{64}$/i.test(state)){
-    throw new ApiError(400, "Invalid installation callback")
+   if (
+    !Number.isSafeInteger(installationId) ||
+    installationId <= 0 ||
+    !Number.isSafeInteger(githubUserId) ||
+    githubUserId <= 0
+  ) {
+    throw new Error("Invalid installation ID or GitHub user ID");
   }
 
-
-  // recover the user who started the installation
-  const userId = await redis.getdel<string>(
-    `${STATE_PREFIX}${state}`
-  );
-
-  if(!userId){
-    throw new ApiError(400, "Invalid or expired installation state")
-  }
 
   // verify installation state directly with github
   const { data } = await githubApp.octokit.request(
@@ -61,8 +66,8 @@ export const completeGithubInstallation = async (
       installation_id: installationId
     }
   );
-  if(data.id !== installationId || !data.account){
-    throw new ApiError(400,"Invalid github installation")
+  if(data.id !== installationId ||data.target_type !== "User" ||data.account?.id !== githubUserId ||data.suspended_at){
+    throw new Error("Invalid GitHub installation");
   }
 
   const account = data.account;
@@ -107,7 +112,7 @@ export const completeGithubInstallation = async (
     }
     return saved;
   })
-
+  await syncInstallationRepositories(installationId);
   return {
     installationId: installation.installationId.toString(),
     accountLogin: installation.accountLogin
@@ -319,3 +324,98 @@ export async function refreshUserGitHubInstallation(
   };
 }
 
+
+export async function startGitHubAuthorization(
+  userId: string,
+  installationId: number,
+  installationState: string
+) {
+  const stateUserId = await redis.getdel<string>(
+    `${STATE_PREFIX}${installationState}`
+  );
+
+  if (!stateUserId || stateUserId !== userId) {
+    throw new Error("Invalid installation state");
+  }
+
+  const state = randomBytes(32).toString("hex");
+
+  const codeVerifier = randomBytes(32).toString("base64url");
+
+  const codeChallenge = createHash("sha256")
+    .update(codeVerifier)
+    .digest("base64url");
+
+  await redis.set(
+    `github:authorize:${state}`,
+    {
+      userId,
+      installationId,
+      codeVerifier,
+    },
+    { ex: 600 }
+  );
+
+  const url = new URL(
+    "https://github.com/login/oauth/authorize"
+  );
+
+  url.searchParams.set("client_id", env.githubClientId);
+  url.searchParams.set("redirect_uri", env.githubAppCallbackUrl);
+  url.searchParams.set("state", state);
+  url.searchParams.set("code_challenge", codeChallenge);
+  url.searchParams.set("code_challenge_method", "S256");
+
+  return { url: url.toString() };
+}
+
+
+export async function completeGitHubAuthorization(
+  userId: string,
+  code: string,
+  state: string
+) {
+  const authorization =
+    await redis.getdel<GitHubAuthorizationState>(
+      `github:authorize:${state}`
+    );
+
+  if(!authorization || authorization.userId !== userId) {
+    throw new Error("Invalid authorization state");
+  }
+
+  const token = await getGitHubUserAccessToken(
+    code,
+    authorization.codeVerifier
+  );
+
+  const octokit = new Octokit({ auth: token });
+
+  const { data: githubUser } = await octokit.request(
+    "GET /user"
+  );
+
+  const installations = await octokit.paginate(
+    "GET /user/installations",
+    { per_page: 100 }
+  );
+
+  const installation = installations.find(
+    (item) => item.id === authorization.installationId
+  );
+
+  if(
+    !installation ||
+    installation.target_type !== "User" ||
+    installation.account?.id !== githubUser.id ||
+    installation.suspended_at
+  ) {
+    throw new Error("Unauthorized GitHub installation");
+  }
+
+  return saveVerifiedInstallation(
+    authorization.installationId,
+    userId,
+    githubUser.id
+  );
+}
