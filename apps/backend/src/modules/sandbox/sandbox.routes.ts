@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 
 import { requireAgent } from "../../http/middleware/require-agent";
-import { prepareSandbox, touchSandbox } from "./sandbox.service";
+import { prepareSandbox, releaseSandbox, touchSandbox } from "./sandbox.service";
 
 const sandboxRouter = Router();
 

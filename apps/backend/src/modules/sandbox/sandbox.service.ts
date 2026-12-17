@@ -273,3 +273,24 @@ export async function touchSandbox(
     });
   });
 }
+
+
+export async function releaseSandbox(
+  conversationId: string,
+  runId: string
+) {
+  await withConversationLock(conversationId, async (tx) => {
+    await tx.sandboxSession.updateMany({
+      where: {
+        conversationId,
+        status: "RUNNING",
+        conversation: {
+          activeRunId: runId,
+        },
+      },
+      data: {
+        lastActivityAt: new Date(),
+      },
+    });
+  });
+}
