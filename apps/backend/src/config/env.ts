@@ -74,6 +74,7 @@ export const env = {
   githubAppId: required("GITHUB_APP_ID"),
   githubPrivateKey: required("GITHUB_PRIVATE_KEY"),
   githubClientId: required("GITHUB_CLIENT_ID"),
+  githubAppCallbackUrl: required("GITHUB_APP_CALLBACK_URL"),
   githubClientSecret: required("GITHUB_CLIENT_SECRET"),
 
   e2bApiKey: required("E2B_API_KEY"),
@@ -89,4 +90,9 @@ export const env = {
   githubWebhookSecret: requiredExact("GITHUB_WEBHOOK_SECRET"),
   upstashRedisRestUrl: required("UPSTASH_REDIS_REST_URL"),
   upstashRedisRestToken: required("UPSTASH_REDIS_REST_TOKEN"),
+
+  awsRegion: required("AWS_REGION"),
+  awsAccessKeyId: required("AWS_ACCESS_KEY_ID"),
+  awsSecretAccessKey: required("AWS_SECRET_ACCESS_KEY"),
+  awsS3Bucket: required("AWS_S3_BUCKET")
 };
