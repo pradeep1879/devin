@@ -2,12 +2,14 @@ import { NotFoundError } from "e2b";
 import { prisma } from "../../infra/database/client"
 import { connectToSandbox, createSandbox, extendSandboxTimeout, killSandbox, pauseSandbox, restoreSandboxWorkspace, WORKSPACE_PATH } from "./sandbox.client";
 import { withConversationLock } from "@repo/db";
+import { ApiError } from "../../shared/errors/application-error";
 
 
 const SANDBOX_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
 export async function prepareSandbox(
-  conversationId: string
+  conversationId: string,
+  runId: string
 ) {
   let createdSandboxId: string | undefined;
 
@@ -26,26 +28,20 @@ export async function prepareSandbox(
           });
 
         if (!conversation) {
-          throw new Error("Conversation not found");
+          throw new ApiError(404,"Conversation not found");
         }
 
-        if (
-          !conversation.currentCommit ||
-          !conversation.storageKey
-        ) {
-          throw new Error(
-            "Conversation workspace is not initialized"
-          );
+        if(conversation.activeRunId !== runId) {
+          throw new ApiError(409, "Run is no longer active");
+        }
+        if(!conversation.currentCommit ||!conversation.storageKey){
+          throw new ApiError(400,"Conversation workspace is not initialized");
         }
 
         const existing = conversation.sandbox;
 
         // Reuse or resume existing sandbox.
-        if (
-          existing?.sandboxId &&
-          (existing.status === "RUNNING" ||
-            existing.status === "PAUSED")
-        ) {
+        if (existing?.sandboxId &&(existing.status === "RUNNING" ||existing.status === "PAUSED")){
           try {
             const sandbox = await connectToSandbox(
               existing.sandboxId
