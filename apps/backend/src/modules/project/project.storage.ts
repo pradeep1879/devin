@@ -50,7 +50,7 @@ export async function cloneRepository(
   const token = await generateInstallationToken(installationId);
 
   const credentials = Buffer.from(
-    `x-access-token:${token}`
+    `x-access-token:${token}` // username: password
   ).toString("base64")
 
   await runGit(
