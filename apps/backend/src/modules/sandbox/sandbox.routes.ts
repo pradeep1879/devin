@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 
 import { requireAgent } from "../../http/middleware/require-agent";
-import { prepareSandbox, releaseSandbox, touchSandbox } from "./sandbox.service";
+import { prepareSandbox, releaseSandbox, saveSandboxWorkspace, touchSandbox } from "./sandbox.service";
 
 const sandboxRouter = Router();
 
@@ -69,5 +69,20 @@ sandboxRouter.post("/release", async (req, res) => {
     success: true,
   });
 });
+
+
+sandboxRouter.post("/checkpoint", async (req, res) => {
+  const parsed = sandboxRequestSchema.safeParse(req.body);
+
+  if(!parsed.success){
+    throw new Error("Invalid sandbox requrest")
+  }
+
+  const { conversationId, runId } = parsed.data;
+
+  const result = await saveSandboxWorkspace(conversationId, runId);
+
+  res.status(200).json({ result });
+})
 
 export default sandboxRouter;

@@ -3,6 +3,8 @@ import Sandbox from "e2b"
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { downloadBundle } from "../project/project.storage";
+import { ApiError } from "../../shared/errors/application-error";
+import { writeFile } from "node:fs/promises";
 
 const SANDBOX_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -81,17 +83,78 @@ export const restoreSandboxWorkspace = async (
   }
 }
 
+
 export const pauseSandbox = async (sandbox:Sandbox) => {
   await sandbox.pause();
 }
+
 
 export const killSandbox = async (sandboxId: string) => {
   await Sandbox.kill(sandboxId);
 }
 
+
 export async function extendSandboxTimeout(
   sandbox: Sandbox
 ) {
   await sandbox.setTimeout(SANDBOX_TIMEOUT_MS);
+}
+
+
+export const exportSandboxWorkspace = async (
+  sandbox: Sandbox,
+  localBundlePath: string,
+  branchName: string
+) => {
+  if (!/^conversation\/[a-f0-9-]{36}$/.test(branchName)) {
+    throw new Error("Invalid conversation branch");
+  }
+
+  const sandboxBundlePath = "/tmp/checkpoint.bundle";
+
+  try {
+    const branch = await sandbox.commands.run(
+      "git branch --show-current",
+      { cwd: WORKSPACE_PATH }
+    );
+
+    if(branch.stdout.trim() !== branchName){
+      throw new ApiError(400, "Unexpected workspace branch")
+    }
+
+    await sandbox.commands.run(
+      "git add --all",{
+        cwd: WORKSPACE_PATH
+      }
+    );
+
+    await sandbox.commands.run( 
+      `if ! git diff --cached --quiet; then
+        git -c user.name="Cloud Agent" \
+            -c user.email="agent@cloud-agent.local" \
+            -c core.hooksPath=/dev/null \
+            -c commit.gpgSign=false \
+            commit -m "Save agent changes"
+      fi`, // end of if
+      { cwd: WORKSPACE_PATH }
+    );
+
+    const result = await sandbox.commands.run(
+      "git rev-parse HEAD",
+      { cwd: WORKSPACE_PATH }
+    );
+
+    const commit = result.stdout.trim()
+    const bundle = await sandbox.files.read(
+      sandboxBundlePath,
+      { format: "bytes" }
+    );
+
+    await writeFile(localBundlePath, bundle);
+    return commit;
+  } finally {
+     await sandbox.files.remove(sandboxBundlePath)
+      .catch(console.error);
+  }
 }
 
