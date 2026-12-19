@@ -5,6 +5,8 @@ import { ApiError } from "../../shared/errors/application-error";
 
 import { sendMessage, getConversationMessages, cancelAgentRun } from "./message.service";
 import { cancelParams, conversationParams, messageBody } from "./message.validation";
+import { enqueueAgentRun } from '@repo/redis'
+
 
 const messageRouter = Router();
 
@@ -39,7 +41,30 @@ messageRouter.post("/:conversationId/messages", requireAuth, async (req, res) =>
       body.data.content
     );
 
-    res.status(201).json(result);
+    let dispatch: "EXISTING_RUN" | "ENQUEUED" | "UNCONFIRMED" = "EXISTING_RUN";
+
+    if(result.isNewRun){
+      try {
+        await enqueueAgentRun({
+          runId: result.runId,
+          conversationId: params.data.conversationId
+        })
+
+        dispatch = "ENQUEUED"
+      } catch (error) {
+        dispatch = "UNCONFIRMED";
+
+        console.error("Could not confirm agent job", {
+          runId: result.runId,
+          error: error instanceof Error ? error.name : "UnknownError"
+        })
+      }
+    }
+
+    res.status(201).json({
+      ...result,
+      dispatch
+    });
   }
 );
 
