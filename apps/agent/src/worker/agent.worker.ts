@@ -1,8 +1,10 @@
 import { AGENT_QUEUE_NAME, createRedisConnection, type AgentRunJobData } from '@repo/redis'
 import { Worker } from 'bullmq'
+import { claimAgentRun } from '../agent-run/agent-run.service'
+import { startHeartbeat } from '../agent-run/heartbeat'
 
 export const startAgentWorker = async (
-  processAgentRun: (data: AgentRunJobData) => Promise<void>
+  processAgentRun: (data: AgentRunJobData, signal: AbortSignal) => Promise<void>,
 ) => {
   if(typeof processAgentRun !== "function"){
     throw new Error("A valid function is required to start the worker")
@@ -16,18 +18,28 @@ export const startAgentWorker = async (
       const { runId, conversationId } = job.data ?? {}
 
       console.log("agent worker job", job);
+
       if(job.name !== "execute" || typeof runId !== "string" ||
           !runId.trim() || typeof conversationId !== "string" || !conversationId.trim()
        ){
         throw new Error("Job data is not valid")
        }
 
-       await processAgentRun({
-        runId, 
-        conversationId
-      })
+       const leaseExpiresAt = await claimAgentRun(job.data)
+       if(!leaseExpiresAt) return;
 
-    }, {
+       const heartbeat = startHeartbeat(job.data, leaseExpiresAt);
+
+       try {
+        heartbeat.assertActive();
+        await processAgentRun(job.data, heartbeat.signal)
+        heartbeat.assertActive()
+       } finally {
+        heartbeat.stop()
+       }
+
+    },
+    {
       connection,
       concurrency: 2
     }
@@ -53,7 +65,8 @@ export const startAgentWorker = async (
       console.error("Agent worker shoutdown failed:", error)
       process.exitCode = 1
     });
-
+  }
+  
     process.once("SIGINT", shutdown);
     process.once("SIGTERM", shutdown)
 
@@ -62,7 +75,7 @@ export const startAgentWorker = async (
       process.once("SIGTERM", shutdown)
       worker.disconnect();
     })
-  }
+  
 
   return worker;
 }
