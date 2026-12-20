@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { toNodeHandler } from "better-auth/node";
 import { getCurrentUser, getSession } from "./auth.controller.ts";
-import { requireAuth } from "../../http/middleware/require-user.ts";
+import { requireAuth } from "../../middleware/require-user.ts";
 import { auth } from "./auth.config.ts";
 
 export const betterAuthRouter = Router();

@@ -1,6 +1,6 @@
 import { fromNodeHeaders } from "better-auth/node";
 import type { NextFunction, Request, Response } from "express";
-import { getAuthSession } from "../../modules/auth/auth.service";
+import { getAuthSession } from "../modules/auth/auth.service";
 
 
 export async function requireAuth(request: Request, response: Response, next: NextFunction) {

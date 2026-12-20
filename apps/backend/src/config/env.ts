@@ -81,7 +81,7 @@ export const env = {
 
   agentSecret: required("AGENT_SECRET"),
 
-  redisUrl: required("QUEUE_REDIS_URL"),
+  redisUrl: required("REDIS_URL"),
   projectGitStorageDir :required("PROJECT_GIT_STORAGE_DIR"),
 
   runStreamTokenSecret: required("RUN_STREAM_TOKEN_SECRET"),

@@ -1,6 +1,6 @@
 import express, { Router } from "express";
 import { verifyWebhookSignature, handleGitHubWebhook } from "./github-webhook";
-import { requireAuth } from "../../http/middleware/require-user";
+import { requireAuth } from "../../middleware/require-user";
 import { completeGitHubAuthorization, getUserInstallations, getUserRepositories, refreshUserGitHubInstallation, startGitHubAuthorization, startGitHubInstallation } from "./github-service";
 import { ApiError } from "../../shared/errors/application-error";
 import { env } from "../../config/env";

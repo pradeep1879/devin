@@ -1,6 +1,6 @@
 import { Router, type Response } from "express";
 
-import { requireAuth } from "../../http/middleware/require-user";
+import { requireAuth } from "../../middleware/require-user";
 import { ApiError } from "../../shared/errors/application-error";
 
 import { sendMessage, getConversationMessages, cancelAgentRun } from "./message.service";

@@ -2,7 +2,7 @@ import { Router } from "express";
 import type { ErrorRequestHandler } from "express";
 import { z } from "zod";
 
-import { requireAuth } from "../../http/middleware/require-user";
+import { requireAuth } from "../../middleware/require-user";
 
 import {
   createConversation,
@@ -21,9 +21,7 @@ conversationRouter.use(requireAuth);
 
 
 
-conversationRouter.post(
-  "/projects/:projectId/conversations",
-  async (req, res) => {
+conversationRouter.post("/projects/:projectId/conversations", async (req, res) => {
     const userId = res.locals.authSession?.user.id;
 
     const projectId = idSchema.safeParse(
@@ -137,10 +135,7 @@ const handleConversationError: ErrorRequestHandler = (error,req,res,next) => {
     return next(error);
   }
 
-  if (
-    error instanceof ConversationNotFoundError ||
-    error instanceof ProjectNotFoundError
-  ) {
+  if (error instanceof ConversationNotFoundError ||error instanceof ProjectNotFoundError) {
     res.status(404).json({
       message: error.message,
     });

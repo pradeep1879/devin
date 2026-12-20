@@ -1,5 +1,5 @@
 import type { ErrorRequestHandler } from "express";
-import { ApiError } from "../../shared/errors/application-error";
+import { ApiError } from "../shared/errors/application-error";
 
 
 export const errorMiddleware: ErrorRequestHandler = (

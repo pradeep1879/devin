@@ -252,14 +252,11 @@ export async function touchSandbox(
       },
     });
 
-    if (
-      !session?.sandboxId ||
-      session.status !== "RUNNING"
-    ) {
+    if(!session?.sandboxId ||session.status !== "RUNNING"){
       throw new Error("Running sandbox not found");
     }
 
-    if (session.conversation.activeRunId !== runId) {
+    if(session.conversation.activeRunId !== runId) {
       throw new Error("Run is no longer active");
     }
 
@@ -316,7 +313,7 @@ export const saveSandboxWorkspace = async (
       throw new ApiError(404, "Conversation not found")
     }
 
-    if(conversation.activeRunId !== "runId"){
+    if(conversation.activeRunId !== runId){
       throw new ApiError(400, "Agent Run is no longer active");
     }
 

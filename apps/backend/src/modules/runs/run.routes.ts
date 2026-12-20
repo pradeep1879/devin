@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireAuth } from "../../http/middleware/require-user.ts";
+import { requireAuth } from "../../middleware/require-user.ts";
 import { approveRunController, getRunController, issueRunStreamTokenController } from "./run.controller.ts";
 
 export const runRouter = Router();

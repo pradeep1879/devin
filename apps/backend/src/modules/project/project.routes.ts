@@ -7,7 +7,7 @@ import {
   getProjectById,
   ProjectNotFoundError,
 } from "./project.service";
-import { requireAuth } from "../../http/middleware/require-user";
+import { requireAuth } from "../../middleware/require-user";
 import { createProjectSchema, importProjectSchema, projectIdSchema } from "./project.validation";
 
 
