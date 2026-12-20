@@ -1,12 +1,15 @@
 import { prisma, withConversationLock } from "@repo/db";
 import type { AgentRunJobData } from "@repo/redis";
 
+type LeaseRenewalResult = { status: "RENEWED"; leaseExpiresAt: Date; }
+  | { status: "CANCEL_REQUESTED" | "LEASE_LOST"; };
+
 const RUN_LEASE_MS = 90_000;
 
 export async function claimAgentRun({
   runId,
   conversationId,
-}: AgentRunJobData): Promise<boolean> {
+}: AgentRunJobData): Promise<Date | null> {
 
   if (!runId || !conversationId) {
     throw new Error("Missing agent run IDs");
@@ -43,7 +46,7 @@ export async function claimAgentRun({
           },
         });
 
-        return count === 1;
+        return count === 1 ? leaseExpiresAt : null;
       }
     );
   } catch (error) {
@@ -51,18 +54,13 @@ export async function claimAgentRun({
       error instanceof Error &&
       error.message === "Conversation not found"
     ) {
-      return false;
+      return null;
     }
 
     throw error;
   }
 }
 
-
-type LeaseRenewalResult =
-  | "RENEWED"
-  | "CANCEL_REQUESTED"
-  | "LEASE_LOST";
 
 export async function renewRunLease({
   runId,
@@ -95,11 +93,15 @@ export async function renewRunLease({
       const now = Date.now();
 
       if(!run?.leaseExpiresAt ||run.leaseExpiresAt.getTime() <= now){
-        return "LEASE_LOST";
+        return {
+          status: "LEASE_LOST",
+        };
       }
 
       if(run.cancelRequestedAt) {
-        return "CANCEL_REQUESTED";
+        return {
+          status: "CANCEL_REQUESTED",
+        };
       }
 
       await tx.agentRun.update({
@@ -114,7 +116,10 @@ export async function renewRunLease({
         },
       });
 
-      return "RENEWED";
+      return {
+          status: "RENEWED",
+          leaseExpiresAt: new Date(now + RUN_LEASE_MS)
+        };
     }
   );
 }
