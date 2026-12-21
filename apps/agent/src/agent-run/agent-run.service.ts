@@ -50,10 +50,7 @@ export async function claimAgentRun({
       }
     );
   } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message === "Conversation not found"
-    ) {
+    if(error instanceof Error &&error.message === "Conversation not found"){
       return null;
     }
 
