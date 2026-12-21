@@ -77,7 +77,7 @@ export type AssistantMessageContent =
       chatMessageId?: never;
     };
 
-    
+
 export type AgentMessageInput =
   | {
       role: "USER";
