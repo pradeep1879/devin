@@ -1,10 +1,11 @@
+import { once } from "node:events";
+import { prisma } from "@repo/db";
 import express from "express";
-import { streamRunEventsController } from "./src/streaming/run-stream.controller";
+import { startRunRecovery } from "./src/recovery/startRecovery";
 
 const app = express();
 
 app.use(express.json());
-
 
 app.get("/health", (req, res) => {
   res.json({
@@ -16,16 +17,49 @@ app.get("/health", (req, res) => {
 
 const PORT = Number(process.env.PORT) || 3006;
 
-
-app.post("/api/execute", (_req, res) => {
+app.post("/api/execute", (req, res) => {
   res.status(410).json({
     success: false,
     message: "Submit a conversation message to start a queued execution.",
   });
 });
 
-app.get("/api/v1/runs/:runId/events", streamRunEventsController);
+const server = app.listen(PORT);
 
-app.listen(PORT, () => {
-  console.log(`Agent Swarm running on port ${PORT}`);
-});
+await once(server, "listening");
+
+console.log(`Agent Swarm running on port ${PORT}`);
+
+const stopRecovery = startRunRecovery();
+
+let shuttingDown = false;
+
+async function shutdown() {
+  if (shuttingDown) return;
+
+  shuttingDown = true;
+
+  try {
+    const serverClosed = once(server, "close");
+
+    server.close();
+
+    await Promise.all([
+      serverClosed,
+      stopRecovery(),
+    ]);
+
+    await prisma.$disconnect();
+
+  } catch (error) {
+    console.error("Agent shutdown failed", error);
+    process.exitCode = 1;
+
+  } finally {
+    process.off("SIGINT", shutdown);
+    process.off("SIGTERM", shutdown);
+  }
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
