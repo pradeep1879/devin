@@ -285,7 +285,6 @@ model AgentInstance {
 }
 
 
-
 model AgentMessage {
   id              String           @id @default(uuid())
 
@@ -296,11 +295,47 @@ model AgentMessage {
   role            AgentMessageRole
   content         Json
 
+  toolApprovals   ToolApproval[]
+
   createdAt       DateTime         @default(now())
 
   @@unique([agentInstanceId, sequence])
 }
 
+
+model ToolApproval {
+  id                  String      @id     @default(uuid())
+
+  assistantMessageId  String
+  assistantMessage    AgentMessage @relation(fields: [assistantMessageId], references: [id], onDelete: Cascade)
+
+  callId              String
+
+  command             String
+  workingDirectory    String
+  sandboxId           String
+  reason              String
+
+  status              ToolApprovalStatus @default(PENDING)
+
+  createdAt           DateTime @default(now())
+  expiresAt           DateTime
+  decidedAt           DateTime?
+  consumedAt          DateTime?
+
+  @@unique([assistantMessageId, callId])
+  @@index([status, expiresAt])
+}
+
+
+enum ToolApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  CANCELLED
+  CONSUMED
+}
 
 
 enum AgentMessageRole {
