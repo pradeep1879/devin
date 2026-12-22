@@ -165,15 +165,15 @@ export const buildAgentContext = async (
   input: BuildAgentContextInput
 ): Promise<AgentContext> => {
 
-  // 1. Retrieve all required database records
+  //get all required database records
   const data = await loadAgentContextData(input);
 
   input.signal.throwIfAborted();
 
-  // 2. Create a fresh context for every LLM request
+  //create a fresh context for every LLM request
   const messages: ContextMessage[] = [];
 
-  // 3. Generate the system prompt
+  //generate the system prompt
   const systemPrompt = buildSystemPrompt(
     input.workingDirectory,
     data.isMainAgent
@@ -186,11 +186,9 @@ export const buildAgentContext = async (
     }
   });
 
-  // 4. Add previous conversation history or delegated task
+  //add previous conversation history or delegated task
   if (data.isMainAgent) {
-
     for (const chat of data.previousMessages) {
-
       messages.push({
         role: chat.role,
         content: {
@@ -202,7 +200,6 @@ export const buildAgentContext = async (
     }
 
   } else {
-
     messages.push({
       role: "TASK",
       content: {
@@ -212,16 +209,13 @@ export const buildAgentContext = async (
 
   }
 
-  // 5. Add the agent's compacted summary
+  //add the agent's compacted summary
   const {
     summary,
     summaryThroughSequence
   } = data.agent;
 
-  if (
-    summary?.trim() &&
-    (summaryThroughSequence ?? 0) > 0
-  ) {
+  if (summary?.trim() && (summaryThroughSequence ?? 0) > 0) {
 
     messages.push({
       role: "SUMMARY",
@@ -232,7 +226,7 @@ export const buildAgentContext = async (
 
   }
 
-  // 6. Validate and append internal agent messages
+  //validate and append internal agent messages
   const internalMessages = parseAgentMessages(
     data.agentMessage
   );

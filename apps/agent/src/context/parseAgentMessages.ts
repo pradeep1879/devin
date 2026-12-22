@@ -3,6 +3,7 @@ import type { AgentMessageInput } from "../agent-loop/message.types";
 
 
 const callId = z.string().min(1);
+
 const toolCall = z.discriminatedUnion("name", [
   z.object({
     callId,
@@ -42,7 +43,7 @@ const toolContent = z.union([
   }),
 ]);
 
-// Prisma returns JSON. Check its shape and drop the database-only sequence field.
+//prisma returns JSON.check its shape and drop the database-only sequence field.
 const savedMessage: z.ZodType<AgentMessageInput> = z.discriminatedUnion("role", [
   z.object({ role: z.literal("SYSTEM"), content: z.object({ text: z.string() }) }),
   z.object({
@@ -53,6 +54,7 @@ const savedMessage: z.ZodType<AgentMessageInput> = z.discriminatedUnion("role", 
   z.object({ role: z.literal("TOOL"), content: toolContent }),
 ]);
 
+
 export function parseAgentMessages(rows: readonly unknown[]): AgentMessageInput[] {
   const messages: AgentMessageInput[] = [];
   const pending = new Map<string, string>();
@@ -62,7 +64,7 @@ export function parseAgentMessages(rows: readonly unknown[]): AgentMessageInput[
     if (!parsed.success) throw new Error("INVALID_AGENT_MESSAGE");
     const message = parsed.data;
 
-    // Parallel tools can finish in any order. Match each result to its call.
+    //parallel tools can finish in any order. Match each result to its call.
     if (message.role === "TOOL") {
       const { callId, name } = message.content;
       if (pending.get(callId) !== name) throw new Error("UNEXPECTED_TOOL_RESULT");
