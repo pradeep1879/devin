@@ -1,9 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AgentRunJobData } from "@repo/redis";
 import {
-  SandboxRequestError,
   touchSandbox,
 } from "./sandbox-client";
+import { SandboxRequestError } from "./sandbox-request-error";
 
 
 const HEARTBEAT_MS = 5 * 60_000;

@@ -167,6 +167,7 @@ export async function finalizeInterruptedRun(
 
           data: {
             status: "FAILED",
+            preparationId: null
           },
         });
 

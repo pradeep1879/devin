@@ -1,6 +1,7 @@
 import axios from "axios";
 import { sandboxApi } from "./axios-client";
 import type { AgentRunJobData } from "@repo/redis";
+import { SandboxRequestError } from "../sandbox/sandbox-request-error";
 
 export const  post = async (
    path: string,
@@ -29,7 +30,7 @@ export const  post = async (
 
     const reason = error.response?.status ?? error.code ?? "network error";
 
-    throw new Error(`Sandbox ${path} failed (${reason})`);
+    throw new SandboxRequestError( path, error.response?.status, error.code );
   }
   signal.throwIfAborted();
 

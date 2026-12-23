@@ -1,4 +1,4 @@
-import { withConversationLock } from "@repo/db";
+import { withConversationLock, } from "@repo/db";
 import type { AgentRunJobData } from "@repo/redis";
 
 type AgentReply = {
@@ -42,7 +42,7 @@ export const completeAgentRunIfIdle = async (
       status: "RUNNING" as const,
       startedAt: { not: null },
       finishedAt: null,
-      leaseExpiredAt: {
+      leaseExpiresAt: {
         gt: new Date()
       }
     });
@@ -87,7 +87,7 @@ export const completeAgentRunIfIdle = async (
         }
       },
       orderBy:{
-        sequence: "asc"
+        sequence: "desc" 
       },
       select:{
         sequence: true
@@ -142,7 +142,7 @@ export const completeAgentRunIfIdle = async (
       return "CONTINUE"
     }
 
-    signal.throwIfAborted;
+    signal.throwIfAborted();
     const finishedAt = new Date();
 
     //complete the agent run
@@ -163,6 +163,18 @@ export const completeAgentRunIfIdle = async (
       throw new Error("LEASE_LOST");
     }
 
+    // complete the main agentInstance
+    await tx.agentInstance.update({
+      where: {
+        id: agentInstanceId,
+        runId,
+      },
+      data: {
+        status: "COMPLETED",
+        finishedAt,
+        result: text,
+      },
+    });
 
     //release the conversation
 

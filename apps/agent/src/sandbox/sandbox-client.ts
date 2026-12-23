@@ -3,21 +3,6 @@ import { post } from "../axios/axios-requests";
 import { checkpointSchema, successSchema, workspaceSchema } from './sandbox.validation'
 
 
-export class SandboxRequestError extends Error {
-  readonly status: number | undefined;
-
-  constructor(
-    path: string,
-    status: number | undefined,
-    code?: string
-  ) {
-    super(`Sandbox ${path} failed (${status ?? code ?? "network error"})`);
-
-    this.name = "SandboxRequestError";
-    this.status = status;
-  }
-}
-
 
 export async function prepareSandbox(run: AgentRunJobData,signal: AbortSignal){
   const data = await post("/prepare", run, signal);

@@ -61,8 +61,8 @@ export const consumePendingMessages = async (
     const messages = await tx.chatMessage.findMany({
       where: pending,
       orderBy: [
+        { createdAt: "asc" }, //postgreSQL first sorts by id. it only uses createdAt when two ids are equal.
         { id: "asc" },
-        { createdAt: "asc" },
       ],
       select:{
         id: true,
@@ -90,6 +90,7 @@ export const consumePendingMessages = async (
       agent = await tx.agentInstance.create({
         data:{
           runId,
+          status: "RUNNING",
           task: first.content
         },
         select:{

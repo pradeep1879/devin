@@ -81,14 +81,14 @@ export const startAgentWorker = async (
     });
   }
   
-    process.once("SIGINT", shutdown);
-    process.once("SIGTERM", shutdown)
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown)
 
-    worker.once("closed", () => {
-      process.once("SIGINT", shutdown)
-      process.once("SIGTERM", shutdown)
-      worker.disconnect();
-    })
+  worker.once("closed", () => {
+    process.off("SIGINT", shutdown)
+    process.off("SIGTERM", shutdown)
+    worker.disconnect();
+  })
   
 
   return worker;
