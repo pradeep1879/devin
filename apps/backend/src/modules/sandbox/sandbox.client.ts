@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { downloadBundle } from "../project/project.storage";
 import { ApiError } from "../../shared/errors/application-error";
 import { writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 
 const SANDBOX_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -101,60 +102,113 @@ export async function extendSandboxTimeout(
 }
 
 
-export const exportSandboxWorkspace = async (
+export async function exportSandboxWorkspace(
   sandbox: Sandbox,
   localBundlePath: string,
-  branchName: string
-) => {
-  if (!/^conversation\/[a-f0-9-]{36}$/.test(branchName)) {
-    throw new Error("Invalid conversation branch");
-  }
+  expectedCommit: string
+): Promise<void> {
 
-  const sandboxBundlePath = "/tmp/checkpoint.bundle";
+  const sandboxBundlePath =
+    `/tmp/checkpoint-${randomUUID()}.bundle`;
+
+  const options = {
+    cwd: WORKSPACE_PATH,
+  };
 
   try {
-    const branch = await sandbox.commands.run(
-      "git branch --show-current",
-      { cwd: WORKSPACE_PATH }
+
+    // Create the Git bundle inside the sandbox.
+    await sandbox.commands.run(
+      `git bundle create ${sandboxBundlePath} --all`,
+      options
     );
 
-    if(branch.stdout.trim() !== branchName){
-      throw new ApiError(400, "Unexpected workspace branch")
+    // Verify that the bundle contains the expected HEAD.
+    const head = await sandbox.commands.run(
+      `git bundle list-heads ${sandboxBundlePath} HEAD`,
+      options
+    );
+
+    if (head.stdout.trim() !== `${expectedCommit} HEAD`) {
+      throw new Error(
+        "Checkpoint bundle does not match the workspace commit"
+      );
     }
 
-    await sandbox.commands.run(
-      "git add --all",{
-        cwd: WORKSPACE_PATH
+    // Transfer the bundle from E2B to backend memory.
+    const bundle = await sandbox.files.read(
+      sandboxBundlePath,
+      {
+        format: "bytes",
       }
     );
 
-    await sandbox.commands.run( 
-      `if ! git diff --cached --quiet; then
-        git -c user.name="Cloud Agent" \
-            -c user.email="agent@cloud-agent.local" \
-            -c core.hooksPath=/dev/null \
-            -c commit.gpgSign=false \
-            commit -m "Save agent changes"
-      fi`, // end of if
-      { cwd: WORKSPACE_PATH }
-    );
-
-    const result = await sandbox.commands.run(
-      "git rev-parse HEAD",
-      { cwd: WORKSPACE_PATH }
-    );
-
-    const commit = result.stdout.trim()
-    const bundle = await sandbox.files.read(
-      sandboxBundlePath,
-      { format: "bytes" }
-    );
-
+    // Save the bundle on the backend filesystem.
     await writeFile(localBundlePath, bundle);
-    return commit;
+
   } finally {
-     await sandbox.files.remove(sandboxBundlePath)
+
+    // Remove the temporary bundle from E2B.
+    await sandbox.files.remove(sandboxBundlePath)
       .catch(console.error);
   }
 }
 
+
+
+export async function commitSandboxWorkspace(
+  sandbox: Sandbox,
+  branchName: string
+): Promise<string> {
+
+  // validate the expected conversation branch.
+  if (!/^conversation\/[a-f0-9-]{36}$/.test(branchName)) {
+    throw new Error("Invalid conversation branch");
+  }
+
+  const options = {
+    cwd: WORKSPACE_PATH,
+  };
+
+  // verify the currently checked-out branch.
+  const branch = await sandbox.commands.run(
+    "git branch --show-current",
+    options
+  );
+
+  if (branch.stdout.trim() !== branchName) {
+    throw new ApiError(400, "Unexpected workspace branch");
+  }
+
+  // stage all workspace changes.
+  await sandbox.commands.run(
+    "git add --all",
+    options
+  );
+
+  // commit only when staged changes exist.
+  await sandbox.commands.run(
+    `git diff --cached --quiet || {
+      status=$?
+
+      if [ "$status" -ne 1 ]; then
+        exit "$status"
+      fi
+
+      git -c user.name="Cloud Agent" \\
+          -c user.email="agent@cloud-agent.local" \\
+          -c core.hooksPath=/dev/null \\
+          -c commit.gpgSign=false \\
+          commit -m "Save agent changes"
+    }`,
+    options
+  );
+
+  // retrieve the latest commit SHA.
+  const head = await sandbox.commands.run(
+    "git rev-parse HEAD",
+    options
+  );
+
+  return head.stdout.trim();
+}

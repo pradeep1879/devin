@@ -1,115 +1,78 @@
 import { NotFoundError } from "e2b";
 import { prisma } from "../../infra/database/client"
-import { connectToSandbox, createSandbox, exportSandboxWorkspace, extendSandboxTimeout, killSandbox, pauseSandbox, restoreSandboxWorkspace, WORKSPACE_PATH } from "./sandbox.client";
+import { commitSandboxWorkspace, connectToSandbox, createSandbox, exportSandboxWorkspace, extendSandboxTimeout, killSandbox, pauseSandbox, restoreSandboxWorkspace, WORKSPACE_PATH } from "./sandbox.client";
 import { withConversationLock } from "@repo/db";
 import { ApiError } from "../../shared/errors/application-error";
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from "node:os";
 import { uploadBundle } from "../project/project.storage";
+import { randomUUID } from "node:crypto";
+import type { Prisma } from "../../../../../packages/db/client";
+import { reserveSandboxPreparation } from "./preparation/reserveSandboxPreparation";
+import { prepareReservedSandbox, type PreparedSandbox } from "./preparation/prepareReservedSandbox";
+import { completeSandboxPreparation } from "./preparation/completeSandboxPreparation";
+import { failSandboxPreparation } from "./preparation/failSandboxPreparation";
 
 
 
 const SANDBOX_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
+
+
 export async function prepareSandbox(
   conversationId: string,
   runId: string
 ) {
-  let createdSandboxId: string | undefined;
+
+  // Phase A — Reserve preparation.
+
+  const reservation = await reserveSandboxPreparation(
+    conversationId,
+    runId
+  );
+
+  let prepared: PreparedSandbox | undefined;
+
 
   try {
-    return await withConversationLock(
-      conversationId,
-      async (tx) => {
-        const conversation = await tx.conversation.findUnique({
-            where: {
-              id: conversationId,
-            },
-            include: {
-              sandbox: true,
-            },
-          });
-          
-        if (!conversation) {
-          throw new ApiError(404,"Conversation not found");
-        }
 
-        if(conversation.activeRunId !== runId) {
-          throw new ApiError(409, "Run is no longer active");
-        }
-        if(!conversation.currentCommit ||!conversation.storageKey){
-          throw new ApiError(400,"Conversation workspace is not initialized");
-        }
+    // Phase B — Prepare the actual E2B sandbox.
 
-        const existing = conversation.sandbox;
-
-        // Reuse or resume existing sandbox.
-        if (existing?.sandboxId &&(existing.status === "RUNNING" ||existing.status === "PAUSED")){
-          try {
-            const sandbox = await connectToSandbox(
-              existing.sandboxId
-            );
-
-            await extendSandboxTimeout(sandbox);
-
-            await tx.sandboxSession.update({
-              where: { conversationId },
-              data: {
-                status: "RUNNING",
-                lastActivityAt: new Date(),
-              },
-            });
-
-            return {
-              sandboxId: sandbox.sandboxId,
-              workingDirectory: WORKSPACE_PATH,
-            };
-          } catch (error) {
-            if (!(error instanceof NotFoundError)) {
-              throw error;
-            }
-          }
-        }
-
-        // create a replacement sandbox.
-        const sandbox = await createSandbox();
-
-        createdSandboxId = sandbox.sandboxId;
-
-        await restoreSandboxWorkspace(
-          sandbox,
-          conversation.storageKey,
-          conversation.branchName,
-          conversation.currentCommit
-        );
-
-        await tx.sandboxSession.upsert({
-          where: { conversationId },
-          create: {
-            conversationId,
-            sandboxId: sandbox.sandboxId,
-            status: "RUNNING",
-            lastActivityAt: new Date(),
-          },
-          update: {
-            sandboxId: sandbox.sandboxId,
-            status: "RUNNING",
-            lastActivityAt: new Date(),
-          },
-        });
-
-        return {
-          sandboxId: sandbox.sandboxId,
-          workingDirectory: WORKSPACE_PATH,
-        };
-      }
+    prepared = await prepareReservedSandbox(
+      reservation
     );
+
+
+    // Phase C — Publish the sandbox.
+
+    await completeSandboxPreparation(
+      conversationId,
+      runId,
+      reservation,
+      prepared.sandboxId
+    );
+
+
+    return {
+      sandboxId: prepared.sandboxId,
+      workingDirectory: WORKSPACE_PATH,
+    };
+
   } catch (error) {
-    if(createdSandboxId) {
-      await killSandbox(createdSandboxId)
-        .catch(console.error);
-    }
+
+    // Release the reservation and clean up unused resources.
+
+    await failSandboxPreparation(
+      conversationId,
+      reservation.preparationId,
+      prepared
+    ).catch((cleanupError) => {
+      console.error(
+        "Sandbox cleanup failed",
+        cleanupError
+      );
+    });
 
     throw error;
   }
@@ -214,7 +177,7 @@ export async function terminateSandbox(
     }
 
     if (session.conversation.activeRunId) {
-      throw new Error("Cannot terminate an active sandbox");
+      throw new ApiError(400,"Cannot terminate an active sandbox");
     }
 
     try {
@@ -253,16 +216,25 @@ export async function touchSandbox(
     });
 
     if(!session?.sandboxId ||session.status !== "RUNNING"){
-      throw new Error("Running sandbox not found");
+      throw new ApiError(410, "Running sandbox not found");
     }
 
     if(session.conversation.activeRunId !== runId) {
-      throw new Error("Run is no longer active");
+      throw new ApiError(409, "Run is no longer active");
     }
 
-    const sandbox = await connectToSandbox(session.sandboxId);
+    try {
+      const sandbox = await connectToSandbox(session.sandboxId);
 
-    await extendSandboxTimeout(sandbox);
+      await extendSandboxTimeout(sandbox);
+
+    } catch (error) {
+      if (error instanceof NotFoundError) {
+        throw new ApiError(410, "Sandbox no longer exists");
+      }
+
+      throw error;
+    }
 
     await tx.sandboxSession.update({
       where: {
@@ -297,82 +269,175 @@ export async function releaseSandbox(
 }
 
 
-export const saveSandboxWorkspace = async (
+export async function saveSandboxWorkspace(
   conversationId: string,
   runId: string
-) => {
-  return await withConversationLock(conversationId, async (tx) => {
-    const conversation = await tx.conversation.findUnique({
-      where:{ id: conversationId },
-      include:{
-        sandbox: true
-      }
-    });
+) {
 
-    if(!conversation){
-      throw new ApiError(404, "Conversation not found")
-    }
+  // shared validation for both phases.
+  function activeWorkspace(
+    sandboxId?: string
+  ): Prisma.ConversationWhereInput {
+    return {
+      id: conversationId,
+      activeRunId: runId,
 
-    if(conversation.activeRunId !== runId){
-      throw new ApiError(400, "Agent Run is no longer active");
-    }
+      activeRun: {
+        is: {
+          conversationId,
+          status: "RUNNING",
+          startedAt: { not: null },
+          finishedAt: null,
+          cancelRequestedAt: null,
+          leaseExpiresAt: { gt: new Date() },
+        },
+      },
 
-    const session = conversation.sandbox;
-    if(!session?.sandboxId || session.status !== "RUNNING"){
-      throw new ApiError(404, "Running sandbox is not found.")
-    }
+      sandbox: {
+        is: {
+          status: "RUNNING",
+          sandboxId: sandboxId ?? { not: null },
+        },
+      },
+    };
+  }
 
-    const sandbox = await connectToSandbox(session.sandboxId);
 
-    const tempDirectory = await mkdtemp(
+  //phase A = validate and read the current workspace.
+
+  const before = await withConversationLock(
+    conversationId,
+    (tx) =>
+      tx.conversation.findFirst({
+        where: activeWorkspace(),
+
+        select: {
+          projectId: true,
+          branchName: true,
+          currentCommit: true,
+          storageKey: true,
+
+          sandbox: {
+            select: {
+              sandboxId: true,
+            },
+          },
+        },
+      })
+  );
+
+  if (!before?.sandbox?.sandboxId) {
+    throw new ApiError(
+      409,
+      "Run or sandbox is no longer active"
+    );
+  }
+
+
+  // phase B - perform external operations outside the transaction.
+
+  const sandboxId = before.sandbox.sandboxId;
+
+  const sandbox = await connectToSandbox(sandboxId);
+
+  const commit = await commitSandboxWorkspace(
+    sandbox,
+    before.branchName
+  );
+
+  let storageKey = before.storageKey;
+
+
+  // skip bundle creation and upload for unchanged code.
+
+  if (commit !== before.currentCommit || !storageKey) {
+
+    const dir = await mkdtemp(
       join(tmpdir(), "cloud-agent-checkpoint-")
     );
 
-    const bundlePath = join(
-      tempDirectory,
-      "checkpoint.bundle"
-    );
+    const bundlePath = join(dir, "checkpoint.bundle");
 
     try {
-      const commit = await exportSandboxWorkspace(
+      await exportSandboxWorkspace(
         sandbox,
         bundlePath,
-        conversation.branchName
+        commit
       );
 
-      if(commit === conversation.currentCommit && conversation.storageKey){
-        return {
-          saved: false,
-          currentCommit: commit,
-          storageKey: conversation.storageKey
+      storageKey = await uploadBundle(
+        bundlePath,
+        `projects/${before.projectId}/conversations/${conversationId}/${commit}-${randomUUID()}.bundle`
+      );
+
+    } finally {
+      await rm(dir, {
+        recursive: true,
+        force: true,
+      }).catch(console.error);
+    }
+  }
+
+
+  // phase c - revalidate before publishing the checkpoint.
+
+  const saved = storageKey !== before.storageKey;
+
+  await withConversationLock(conversationId, async (tx) => {
+      const where = {
+        ...activeWorkspace(sandboxId),
+        branchName: before.branchName,
+        currentCommit: before.currentCommit,
+        storageKey: before.storageKey,
+      };
+
+
+      // read-only execution still requires validation.
+
+      if (!saved) {
+        const current = await tx.conversation.findFirst({
+          where,
+
+          select: {
+            id: true,
+          },
+        });
+
+        if (!current) {
+          throw new ApiError(
+            409,
+            "Checkpoint is no longer valid"
+          );
         }
+
+        return;
       }
 
-      const storageKey = await uploadBundle(
-        bundlePath,
-        `projects/${conversation.projectId}/conversations/${conversationId}/${commit}.bundle`
-      );
 
-      await tx.conversation.update({
-        where: {
-          id: conversationId,
-        },
+      // publish only if the workspace is still valid.
+
+      const { count } = await tx.conversation.updateMany({
+        where,
+
         data: {
           currentCommit: commit,
           storageKey,
         },
       });
 
-      return {
-        saved: true,
-        currentCommit: commit,
-        storageKey,
-      };
-    } finally {
-      await rm(tempDirectory, {
-        recursive: true,
-        force: true,
-      }).catch(console.error);
+      if (count !== 1) {
+        throw new ApiError(
+          409,
+          "Checkpoint is no longer valid"
+        );
+      }
     }
-  });
+  );
+
+
+  return {
+    saved,
+    currentCommit: commit,
+    storageKey,
+  };
 }

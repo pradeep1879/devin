@@ -17,11 +17,10 @@ import { createConversationSchema, idSchema, updateConversationSchema } from "./
 
 const conversationRouter = Router();
 
-conversationRouter.use(requireAuth);
 
 
 
-conversationRouter.post("/projects/:projectId/conversations", async (req, res) => {
+conversationRouter.post("/projects/:projectId/conversations", requireAuth, async (req, res) => {
     const userId = res.locals.authSession?.user.id;
 
     const projectId = idSchema.safeParse(
@@ -49,8 +48,7 @@ conversationRouter.post("/projects/:projectId/conversations", async (req, res) =
 );
 
 
-conversationRouter.get(
-  "/projects/:projectId/conversations",
+conversationRouter.get("/projects/:projectId/conversations", requireAuth,
   async (req, res) => {
     const userId = res.locals.authSession?.user.id;
 
@@ -75,8 +73,7 @@ conversationRouter.get(
 
 
 
-conversationRouter.get(
-  "/conversations/:conversationId",
+conversationRouter.get("/conversations/:conversationId", requireAuth,
   async (req, res) => {
     const userId = res.locals.authSession?.user.id;
 
@@ -100,8 +97,7 @@ conversationRouter.get(
 );
 
 
-conversationRouter.patch(
-  "/conversations/:conversationId",
+conversationRouter.patch("/conversations/:conversationId", requireAuth,
   async (req, res) => {
     const userId = res.locals.authSession?.user.id;
 

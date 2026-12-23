@@ -48,7 +48,7 @@ export async function startGitHubInstallation(userId: string) {
 const saveVerifiedInstallation = async (
   installationId: number,
   userId: string,
-  githubUserId: number
+  githubUserId: bigint
 ) => {
    if (
     !Number.isSafeInteger(installationId) ||
@@ -66,7 +66,13 @@ const saveVerifiedInstallation = async (
       installation_id: installationId
     }
   );
-  if(data.id !== installationId ||data.target_type !== "User" ||data.account?.id !== githubUserId ||data.suspended_at){
+  if (
+    data.id !== installationId ||
+    data.target_type !== "User" ||
+    !data.account ||
+    toGitHubUserId(data.account.id) !== githubUserId ||
+    data.suspended_at
+  ) {
     throw new Error("Invalid GitHub installation");
   }
 
@@ -370,6 +376,14 @@ export async function startGitHubAuthorization(
 }
 
 
+function toGitHubUserId(id: number | bigint): bigint {
+  if(typeof id === "number" && !Number.isSafeInteger(id)){
+    throw new ApiError(400, "Invalid GitHub user ID");
+  }
+
+  return BigInt(id);
+}
+
 export async function completeGitHubAuthorization(
   userId: string,
   code: string,
@@ -395,6 +409,8 @@ export async function completeGitHubAuthorization(
     "GET /user"
   );
 
+  const githubUserId = toGitHubUserId(githubUser.id);
+
   const installations = await octokit.paginate(
     "GET /user/installations",
     { per_page: 100 }
@@ -404,10 +420,11 @@ export async function completeGitHubAuthorization(
     (item) => item.id === authorization.installationId
   );
 
-  if(
+  if (
     !installation ||
     installation.target_type !== "User" ||
-    installation.account?.id !== githubUser.id ||
+    !installation.account ||
+    toGitHubUserId(installation.account.id) !== githubUserId ||
     installation.suspended_at
   ) {
     throw new Error("Unauthorized GitHub installation");
@@ -416,6 +433,6 @@ export async function completeGitHubAuthorization(
   return saveVerifiedInstallation(
     authorization.installationId,
     userId,
-    githubUser.id
+    githubUserId
   );
 }

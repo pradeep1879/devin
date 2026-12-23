@@ -6,11 +6,11 @@ import { authApiRouter, betterAuthRouter } from "./modules/auth/auth.routes.ts";
 
 import { errorMiddleware } from "./middleware/error-handler.ts";
 
-import { runRouter } from "./modules/runs/run.routes.ts";
 import { githubRouter } from "./modules/github/github-routes.ts";
 import projectRouter from "./modules/project/project.routes.ts";
 import sandboxRouter from "./modules/sandbox/sandbox.routes.ts";
 import messageRouter from "./modules/message/message.routes.ts";
+import conversationRouter from "./modules/conversations/conversation.routes.ts";
 
 export const app = express();
 app.disable("x-powered-by");
@@ -25,13 +25,16 @@ app.use("/api/github", githubRouter);
 app.use(express.json({ limit: "1mb" }));
 
 app.use("/api/v1/auth", authApiRouter);
+
+// internal agent routes
+app.use("/api/v1/internal/sandbox", sandboxRouter);
+
+// user routes
+app.use("/api/v1", conversationRouter);
 app.use("/api/v1/projects", projectRouter);
-app.use("/api/v1/messages", messageRouter);
-app.use("/api/v1/runs", runRouter);
+app.use("/api/v1/conversations", messageRouter);
 
 
-// internal sandbox routes
-app.use("/api/v1/internal/sandbox", sandboxRouter)
 
 app.use((req, res) =>
   res.status(404).json({ success: false, message: "Not found" }),

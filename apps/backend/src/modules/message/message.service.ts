@@ -53,8 +53,7 @@ export const sendMessage = async (
 
     const { activeRun } = conversation;
     
-    if(activeRun && 
-      ( activeRun.conversationId !== conversationId || activeRun.cancelRequestedAt !== null || 
+    if(activeRun &&  ( activeRun.conversationId !== conversationId || activeRun.cancelRequestedAt !== null || 
         (activeRun.status !== "QUEUED" && activeRun.status !== "RUNNING"))) {
       throw new ApiError(409, "The current run can't accept the messages")
     }

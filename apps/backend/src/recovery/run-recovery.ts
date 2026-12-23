@@ -1,88 +1,136 @@
+import { withConversationLock } from "@repo/db";
 import { prisma } from "../infra/database/client";
 import { enqueueAgentRun, getAgentQueue } from "@repo/redis";
 
 const GRACE_PERIOD_MS = 60_000;
 const SCAN_INTERVAL_MS = 30_000;
 const BATCH_SIZE = 20;
+const MAX_JOB_ATTEMPTS = 3;
 
-export const recoverQueuedRuns = async () => {
+
+export async function recoverQueuedRuns() {
   const eligible = {
     status: "QUEUED" as const,
     startedAt: null,
+    finishedAt: null,
     cancelRequestedAt: null,
     createdAt: {
-      lte: new Date(Date.now() - GRACE_PERIOD_MS)
-    }
-  }
+      lte: new Date(Date.now() - GRACE_PERIOD_MS),
+    },
+  };
 
   let lastId: string | undefined;
 
-  while(true){
-    const runs  = await prisma.agentRun.findMany({
-      where:{
+  while (true) {
+    const runs = await prisma.agentRun.findMany({
+      where: {
         ...eligible,
-        activeConversation: {
-          isNot: null,
-        },
-        ...(lastId ? { id: { gt: lastId } } : {})
+        activeConversation: { isNot: null },
+        ...(lastId ? { id: { gt: lastId } } : {}),
       },
-      select:{
+      select: {
         id: true,
       },
-      orderBy:{
-        id:"asc"
+      orderBy: {
+        id: "asc",
       },
-      take: BATCH_SIZE
+      take: BATCH_SIZE,
     });
 
-    if(runs.length === 0) return;
+    if (runs.length === 0) return;
 
     const queue = await getAgentQueue();
 
-    //check and recover the missing job 
-
     await Promise.all(
-      runs.map(async ({id}) => {
+      runs.map(async ({ id }) => {
         try {
-          const job = await queue.getJob(id)
+          const job = await queue.getJob(id);
 
-          if(job) return;
+          // keave existing non-failed jobs alone.
+          if (job && (await job.getState()) !== "failed") {
+            return;
+          }
+
+          // recheck whether the run is still eligible.
+          const where = {
+            ...eligible,
+            id,
+            conversation: {
+              activeRunId: id,
+            },
+          };
 
           const run = await prisma.agentRun.findFirst({
-            where:{
-              ...eligible,
-              id,
-              conversation: {
-                activeRunId: id,
-              }
-            },
+            where,
             select: {
-              conversationId: true
-            }
+              conversationId: true,
+            },
           });
 
+          if (!run) return;
 
-          if(!run) return;
+          const { conversationId } = run;
 
-          await enqueueAgentRun({
-            runId: id,
-            conversationId: run.conversationId
-          })
+          // case1: job is missing from Redis.
+          if (!job) {
+            await enqueueAgentRun({
+              runId: id,
+              conversationId,
+            });
+
+            return;
+          }
+
+          // case2: job failed but retries are available.
+          if (job.attemptsMade < MAX_JOB_ATTEMPTS) {
+            await job.retry(); //moves the existing failed job back into the waiting queue
+            return;
+          }
+
+          // case3: all attempts have been exhausted.
+          await withConversationLock(
+            conversationId,
+            async (tx) => {
+              const { count } = await tx.agentRun.updateMany({
+                where: {
+                  ...where,
+                  conversationId,
+                },
+                data: {
+                  status: "FAILED",
+                  finishedAt: new Date(),
+                  error: "Worker could not start the run after repeated attempts",
+                },
+              });
+
+              if (count === 0) return;
+
+              await tx.conversation.update({
+                where: {
+                  id: conversationId,
+                  activeRunId: id,
+                },
+                data: {
+                  activeRunId: null,
+                },
+              });
+            }
+          );
         } catch (error) {
           console.error("Could not recover agent job", {
             runId: id,
-            error: error instanceof Error ? error.name : "UnknownError",
+            error: error instanceof Error
+              ? error.name
+              : "UnknownError",
           });
         }
       })
-    )
+    );
 
-    if(runs.length < BATCH_SIZE){
-       return; 
-      }
+    if (runs.length < BATCH_SIZE) return;
 
-      lastId: runs.at(-1)?.id;
-    }
+    lastId = runs.at(-1)?.id;
+  }
 }
 
 
@@ -116,3 +164,101 @@ export function startRunRecovery() {
     }
   };
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+//export const recoverQueuedRuns = async () => {
+//   const eligible = {
+//     status: "QUEUED" as const,
+//     startedAt: null,
+//     cancelRequestedAt: null,
+//     createdAt: {
+//       lte: new Date(Date.now() - GRACE_PERIOD_MS)
+//     }
+//   }
+
+//   let lastId: string | undefined;
+
+//   while(true){
+//     const runs  = await prisma.agentRun.findMany({
+//       where:{
+//         ...eligible,
+//         activeConversation: {
+//           isNot: null,
+//         },
+//         ...(lastId ? { id: { gt: lastId } } : {})
+//       },
+//       select:{
+//         id: true,
+//       },
+//       orderBy:{
+//         id:"asc"
+//       },
+//       take: BATCH_SIZE
+//     });
+
+//     if(runs.length === 0) return;
+
+//     const queue = await getAgentQueue();
+
+//     //check and recover the missing job 
+
+//     await Promise.all(
+//       runs.map(async ({id}) => {
+//         try {
+//           const job = await queue.getJob(id)
+
+//           if(job) return;
+
+//           const run = await prisma.agentRun.findFirst({
+//             where:{
+//               ...eligible,
+//               id,
+//               conversation: {
+//                 activeRunId: id,
+//               }
+//             },
+//             select: {
+//               conversationId: true
+//             }
+//           });
+
+
+//           if(!run) return;
+
+//           await enqueueAgentRun({
+//             runId: id,
+//             conversationId: run.conversationId
+//           })
+//         } catch (error) {
+//           console.error("Could not recover agent job", {
+//             runId: id,
+//             error: error instanceof Error ? error.name : "UnknownError",
+//           });
+//         }
+//       })
+//     )
+
+//     if(runs.length < BATCH_SIZE){
+//        return; 
+//       }
+
+//       lastId = runs.at(-1)?.id;
+//     }
+// }
