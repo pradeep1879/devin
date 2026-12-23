@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "bun --watch index.ts",
     "start": "bun index.ts",
-    "build": "bun build index.ts src/entrypoints/dispatcher.ts --target=bun --outdir=dist",
+    "build": "bun build index.ts --target=bun --outdir=dist",
     "test": "bun test",
     "check-types": "bunx tsc --noEmit -p tsconfig.json",
     "typecheck": "bun run check-types"
@@ -18,9 +18,11 @@
     "typescript": "^7"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1191.0",
     "@better-auth/prisma-adapter": "^1.7.28",
     "@octokit/types": "^18.0.0",
     "@repo/db": "workspace:*",
+    "@repo/redis": "workspace:*",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@upstash/redis": "^1.41.1",

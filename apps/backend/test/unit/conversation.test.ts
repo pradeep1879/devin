@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import type { NextFunction, Request, Response } from "express";
-import { errorMiddleware } from "../../src/http/middleware/error-handler.ts";
+import { errorMiddleware } from "../../src/middleware/error-handler.ts";
 import {
   createConversationController,
   listConversationsController,
