@@ -4,10 +4,7 @@
   "type": "module",
   "private": true,
   "exports": {
-    ".": "./index.ts",
-    "./execution-contracts": "./execution-contracts.ts",
-    "./execution-checkpoint": "./execution-checkpoint.ts",
-    "./workspace-start": "./workspace-start.ts"
+    ".": "./index.ts"
   },
   "scripts": {
     "generate": "bunx prisma generate --config prisma7.config.ts",

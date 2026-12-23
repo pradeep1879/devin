@@ -200,6 +200,8 @@ model SandboxSession {
   sandboxId             String?       @unique
   status                SandboxStatus @default(CREATING)
 
+  preparationId         String?
+
   lastActivityAt        DateTime      @default(now())
 
   createdAt             DateTime      @default(now())
