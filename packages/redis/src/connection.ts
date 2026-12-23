@@ -18,11 +18,9 @@ export function createRedisConnection(
   const redis = new Redis(url, options);
 
   redis.on("error", (error: Error) => {
-    const reason = "code" in error
-      ? error.code
-      : error.name;
+    const reason = "code" in error ? error.code : error.name;
 
-    console.error(`[Redis ${role}]`, reason);
+    console.error(`[redis ${role}]`, reason);
   });
 
   return redis;
