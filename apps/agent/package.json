@@ -7,8 +7,7 @@
     "dev": "bun --watch index.ts",
     "start": "bun index.ts",
     "worker": "bun worker.ts",
-    "maintenance": "bun maintenance.ts",
-    "build": "bun build index.ts worker.ts maintenance.ts --target=bun --outdir=dist",
+    "build": "bun build index.ts worker.ts --target=bun --outdir=dist",
     "test": "bun test",
     "check-types": "bunx tsc --noEmit -p tsconfig.json",
     "typecheck": "bun run check-types"
