@@ -2,6 +2,9 @@ import { once } from "node:events";
 import { prisma } from "@repo/db";
 import express from "express";
 import { startRunRecovery } from "./src/recovery/startRecovery";
+import { createProcessAgentRun } from "./src/agent-run/processAgentRun";
+import { startAgentWorker } from "./src/worker/agent.worker";
+import { runAgentLoop } from "./src/agent-loop/runAgentLoop";
 
 const app = express();
 
@@ -28,6 +31,10 @@ const server = app.listen(PORT);
 
 await once(server, "listening");
 
+const processAgentRun = createProcessAgentRun(runAgentLoop);
+
+const worker = await startAgentWorker(processAgentRun);
+
 console.log(`Agent Swarm running on port ${PORT}`);
 
 const stopRecovery = startRunRecovery();
@@ -44,12 +51,20 @@ async function shutdown() {
 
     server.close();
 
-    await Promise.all([
+    const results = await Promise.allSettled([
       serverClosed,
+      worker.close(),
       stopRecovery(),
     ]);
 
     await prisma.$disconnect();
+
+    for(const result of results){
+      if(result.status === "rejected"){
+        console.error("Agent shutdown failed", result.reason)
+        process.exitCode = 1;
+      }
+    }
 
   } catch (error) {
     console.error("Agent shutdown failed", error);

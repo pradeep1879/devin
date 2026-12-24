@@ -74,20 +74,8 @@ export const startAgentWorker = async (
     console.log("Agent worker error", error.message)
   });
 
-  function shutdown() {
-    worker.close().catch((error) => {
-      console.error("Agent worker shoutdown failed:", error)
-      process.exitCode = 1
-    });
-  }
-  
-  process.once("SIGINT", shutdown);
-  process.once("SIGTERM", shutdown)
-
-  worker.once("closed", () => {
-    process.off("SIGINT", shutdown)
-    process.off("SIGTERM", shutdown)
-    worker.disconnect();
+  worker.on("closed", () => {
+    connection.disconnect();
   })
   
 
