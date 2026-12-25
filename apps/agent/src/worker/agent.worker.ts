@@ -3,6 +3,7 @@ import { Worker } from 'bullmq'
 import { claimAgentRun } from '../agent-run/agent-run.service'
 import { startHeartbeat } from '../agent-run/heartbeat'
 import { finalizeInterruptedRun } from '../agent-run/finalizeInterruptedRun'
+import { clearRunPreview, publishRunStatus } from '../streaming/runPreview'
 
 export const startAgentWorker = async (
   processAgentRun: (data: AgentRunJobData, signal: AbortSignal) => Promise<"COMPLETED">,
@@ -30,27 +31,39 @@ export const startAgentWorker = async (
 
        try {
         heartbeat.assertActive();
+
+        publishRunStatus(runId, "RUNNING");
+
         const result = await processAgentRun(job.data, heartbeat.signal)
 
-        if (result !== "COMPLETED") {
-          heartbeat.assertActive();
-        }
+        publishRunStatus(runId, result);
 
        } catch(error) {
 
-        const outcome = await finalizeInterruptedRun(job.data, {
-            source: "worker", error, runSignal: heartbeat.signal,
+        const outcome = await finalizeInterruptedRun(
+          job.data,
+          {
+            source: "worker",
+            error,
+            runSignal: heartbeat.signal,
           }
         );
 
-        if(outcome === "CANCELLED") { return; }
+        if (outcome === "SKIPPED") {
+          throw new Error("LEASE_LOST");
+        }
 
-        if(outcome === "SKIPPED") { throw new Error("LEASE_LOST"); }
+        publishRunStatus(runId, outcome);
+
+        if (outcome === "CANCELLED") {
+          return;
+        }
 
         throw new Error("Agent execution failed");
 
        } finally {
         heartbeat.stop()
+        clearRunPreview(runId)
        }
     },
     {
