@@ -35,6 +35,7 @@ export const callModel = async ({
   );
 
   let text = "";
+  let totalTokens: number | null = null;
   let finishReason: string | null = null;
   const toolCalls = new Map<number, PendingToolCall>();
 
@@ -42,6 +43,9 @@ export const callModel = async ({
     signal.throwIfAborted();
     if(chunk.error){
       throw new Error(`MODEL_STREAM_ERROR: ${chunk.error.code}`);
+    }
+    if (chunk.usage) {
+      totalTokens = chunk.usage.totalTokens;
     }
 
     const choice = chunk.choices[0];
@@ -96,5 +100,5 @@ export const callModel = async ({
     calls.push(call);
   }
 
-  return { text, toolCalls: calls };
+  return { text, toolCalls: calls, totalTokens };
 }
