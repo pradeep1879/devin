@@ -2,10 +2,13 @@ import { Sandbox } from "e2b";
 import { buildAgentContext } from "../context/buildAgentContext";
 import { callModel } from "../llm/callModel";
 import { parseToolCall } from "../llm/parseToolCall";
+import { createRunPreview } from '../streaming/runPreview'
 
 import type { RunAgentLoop } from "./agent-loop.type";
 import { saveAgentMessage } from "./saveAgentMessage";
 import { executeTool } from "../tools/bash/executeBash";
+
+import { compactAgentContext } from "../context/compaction";
 
 const MAX_ITERATIONS = 30;
 const ALLOW_SUBAGENTS = false;
@@ -29,10 +32,14 @@ export const runAgentLoop: RunAgentLoop = async (input) => {
     signal.throwIfAborted();
 
     const { messages, afterSequence } = await buildAgentContext(input);
-    const { text, toolCalls } = await callModel({
+
+    const preview = createRunPreview(runId)
+
+    const { text, toolCalls, totalTokens } = await callModel({
       model,
       messages,
       allowSubagents: ALLOW_SUBAGENTS,
+      onText: preview.onText,
       signal,
     });
 
@@ -49,6 +56,7 @@ export const runAgentLoop: RunAgentLoop = async (input) => {
 
     const [first, ...rest] = calls;
     if (!first) {
+      preview.saving()
       // completeAgentRunIfIdle() saves the final reply after the checkpoint.
       return { agentInstanceId, afterSequence, text };
     }
@@ -61,10 +69,15 @@ export const runAgentLoop: RunAgentLoop = async (input) => {
     for (const call of calls) {
       signal.throwIfAborted();
 
+      preview.tool(call.name)
+
       const content = await executeTool({ call, sandbox, workingDirectory, signal });
 
       await saveAgentMessage(run, agentInstanceId, { role: "TOOL", content }, signal);
     }
+
+    await compactAgentContext({ ...input, model }, totalTokens);
+
   }
 
   throw new Error("MAX_ITERATIONS_EXCEEDED");
