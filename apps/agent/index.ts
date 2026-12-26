@@ -5,10 +5,16 @@ import { startRunRecovery } from "./src/recovery/startRecovery";
 import { createProcessAgentRun } from "./src/agent-run/processAgentRun";
 import { startAgentWorker } from "./src/worker/agent.worker";
 import { runAgentLoop } from "./src/agent-loop/runAgentLoop";
+import {
+  runStreamRouter,
+  closeRunStreams,
+} from "./src/streaming/streamRun";
 
 const app = express();
 
 app.use(express.json());
+
+app.use("/api/v1/conversations", runStreamRouter);
 
 app.get("/health", (req, res) => {
   res.json({
@@ -27,6 +33,8 @@ app.post("/api/execute", (req, res) => {
   });
 });
 
+
+
 const server = app.listen(PORT);
 
 await once(server, "listening");
@@ -35,10 +43,9 @@ const processAgentRun = createProcessAgentRun(runAgentLoop);
 
 const worker = await startAgentWorker(processAgentRun);
 
-console.log(`Agent Swarm running on port ${PORT}`);
-
 const stopRecovery = startRunRecovery();
 
+console.log(`Agent Swarm running on port ${PORT}`);
 let shuttingDown = false;
 
 async function shutdown() {
@@ -50,6 +57,7 @@ async function shutdown() {
     const serverClosed = once(server, "close");
 
     server.close();
+    closeRunStreams();
 
     const results = await Promise.allSettled([
       serverClosed,
