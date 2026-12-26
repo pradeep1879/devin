@@ -12,10 +12,10 @@ type CompactAgentContextInput = {
   model: string;
 };
 
-export async function compactAgentContext(
+export const  compactAgentContext = async (
   input: CompactAgentContextInput,
   totalTokens: number | null
-): Promise<boolean> {
+): Promise<boolean> => {
   const { model, signal } = input;
 
   signal.throwIfAborted();
