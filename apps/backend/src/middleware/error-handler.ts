@@ -4,9 +4,8 @@ import { ApiError } from "../shared/errors/application-error";
 
 export const errorMiddleware: ErrorRequestHandler = (
   error,
-  _request,
+  request,
   response,
-  _next,
 ) => {
   if (error instanceof ApiError) {
     response.status(error.statusCode).json({

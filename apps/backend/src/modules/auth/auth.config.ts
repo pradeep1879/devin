@@ -1,7 +1,6 @@
 import { betterAuth } from "better-auth";
-import { prismaAdapter } from "better-auth/adapters/prisma";
+import { sessionOptions } from "@repo/auth";
 import type { GithubProfile } from "better-auth/social-providers";
-import { prisma } from "@repo/db";
 import { env } from "../../config/env";
 
 
@@ -9,11 +8,11 @@ const backendUrl = new URL(env.backendUrl);
 const isLocalBackend = ["localhost", "127.0.0.1"].includes(backendUrl.hostname);
 
 export const auth = betterAuth({
-  appName: "Cloud Agent",
-  baseURL: env.backendUrl,
-  secret: env.betterAuthSecret,
+  ...sessionOptions(
+    env.backendUrl,
+    env.betterAuthSecret
+  ),
   trustedOrigins: [env.clientUrl, env.backendUrl],
-  database: prismaAdapter(prisma, { provider: "postgresql" }),
   emailAndPassword: {
     enabled: true,
     minPasswordLength: 12,
@@ -80,5 +79,4 @@ export const auth = betterAuth({
       requireLocalEmailVerified: !isLocalBackend,
     },
   },
-  advanced: { useSecureCookies: backendUrl.protocol === "https:" },
 });

@@ -1,4 +1,4 @@
-import { prisma, withConversationLock } from "@repo/db"
+import { prisma, withConversationLock, findUserRunStatus } from "@repo/db"
 import { ApiError } from "../../shared/errors/application-error"
 
 function handleConversationError(error: unknown): never {
@@ -238,3 +238,39 @@ export const cancelAgentRun = async (
 
   }).catch(handleConversationError)
 }
+
+
+export const getRunStatus = async (
+  userId: string,
+  conversationId: string,
+  runId: string
+) => {
+  if (!userId) {
+    throw new ApiError(
+      401,
+      "Authentication required"
+    );
+  }
+
+  if (!conversationId || !runId) {
+    throw new ApiError(
+      400,
+      "Conversation ID and run ID required"
+    );
+  }
+
+  const run = await findUserRunStatus(
+    userId,
+    conversationId,
+    runId
+  );
+
+  if (!run) {
+    throw new ApiError(
+      404,
+      "Agent run not found"
+    );
+  }
+
+  return run;
+};

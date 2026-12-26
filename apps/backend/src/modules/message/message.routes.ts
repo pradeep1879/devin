@@ -3,8 +3,8 @@ import { Router, type Response } from "express";
 import { requireAuth } from "../../middleware/require-user";
 import { ApiError } from "../../shared/errors/application-error";
 
-import { sendMessage, getConversationMessages, cancelAgentRun } from "./message.service";
-import { cancelParams, conversationParams, messageBody } from "./message.validation";
+import { sendMessage, getConversationMessages, cancelAgentRun, getRunStatus } from "./message.service";
+import { runParams, conversationParams, messageBody } from "./message.validation";
 import { enqueueAgentRun } from '@repo/redis'
 
 
@@ -86,7 +86,7 @@ messageRouter.get("/:conversationId/messages", requireAuth, async (req, res) => 
 );
 
 messageRouter.post("/:conversationId/runs/:runId/cancel", requireAuth, async (req, res) => {
-    const params = cancelParams.safeParse(req.params);
+    const params = runParams.safeParse(req.params);
 
     if (!params.success) {
       throw new ApiError(
@@ -106,6 +106,29 @@ messageRouter.post("/:conversationId/runs/:runId/cancel", requireAuth, async (re
     res.status(
       run.status === "RUNNING" ? 202 : 200
     ).json(run);
+  }
+);
+
+
+messageRouter.get("/:conversationId/runs/:runId", requireAuth, async (req, res) => {
+    const params = runParams.safeParse(req.params);
+
+    if (!params.success) {
+      throw new ApiError(
+        400,
+        "Invalid conversation or run ID"
+      );
+    }
+
+    const { conversationId, runId } = params.data;
+
+    const run = await getRunStatus(
+      getUserId(res),
+      conversationId,
+      runId
+    );
+
+    res.status(200).json(run);
   }
 );
 
