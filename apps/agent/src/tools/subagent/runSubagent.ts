@@ -57,7 +57,6 @@ export const runSubagent = async ({
       agentInstanceId: childAgentId,
       depth: child.depth,
       sandbox,
-      sandboxId: sandbox.sandboxId,
       workingDirectory,
       signal
     };
