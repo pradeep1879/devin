@@ -4,6 +4,7 @@ import { prepareSandbox, releaseSandbox, saveSandboxWorkspace } from "../sandbox
 import { startSandboxHeartbeat } from "../sandbox/sandbox-heartbeat";
 import { consumePendingMessages } from "./consumePendingMessages";
 import { completeAgentRunIfIdle } from "./completeAgentRunIfIdle";
+import Sandbox from "e2b";
 
 export function createProcessAgentRun(
   runAgentLoop: RunAgentLoop
@@ -28,8 +29,10 @@ export function createProcessAgentRun(
 
     //
     try {
+      
+      const sandbox = await Sandbox.connect(workspace.sandboxId)
+      signal.throwIfAborted();
       while (true) {
-
         const messages = await consumePendingMessages(
           data,
           signal
@@ -47,7 +50,8 @@ export function createProcessAgentRun(
           runId: data.runId,
           conversationId: data.conversationId,
           agentInstanceId: first.agentInstanceId,
-          sandboxId: workspace.sandboxId,
+          depth: 0,
+          sandbox,
           workingDirectory: workspace.workingDirectory,
           signal,
         });
