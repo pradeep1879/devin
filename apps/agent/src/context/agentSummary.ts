@@ -1,6 +1,6 @@
 import { prisma, withConversationLock } from "@repo/db";
 import type { loadAgentContextData } from "./buildAgentContext";
-import { selectMessagesToCompact } from "./messagesToCompact";
+import { selectMessagesToCompact } from "./compactAgentContext";
 import { parseAgentMessages } from "./parseAgentMessages";
 
 type ContextData = Awaited<ReturnType<typeof loadAgentContextData>>;

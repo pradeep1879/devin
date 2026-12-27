@@ -1,7 +1,7 @@
 import { prepareAgentSummary, saveAgentSummary } from "./agentSummary";
 import { loadAgentContextData } from "./buildAgentContext";
 import { generateSummary } from "./generateSummary";
-import { COMPACTION_THRESHOLD, MAX_SUMMARY_TOKENS } from "./messagesToCompact";
+import { COMPACTION_THRESHOLD, MAX_SUMMARY_TOKENS } from "./compactAgentContext";
 
 type CompactAgentContextInput = {
   conversationId: string;
