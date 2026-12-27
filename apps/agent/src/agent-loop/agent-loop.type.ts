@@ -1,13 +1,16 @@
 import type { AgentRunJobData } from "@repo/redis";
+import type Sandbox from "e2b";
 
-export type RunAgentLoop = (input: {
-  runId: string;
-  conversationId: string;
+export type AgentLoopInput = AgentRunJobData & {
   agentInstanceId: string;
-  sandboxId: string;
+  sandbox: Sandbox;
+  depth: number;
   workingDirectory: string;
   signal: AbortSignal;
-}) => Promise<{
+}
+
+
+export type RunAgentLoop = (input: AgentLoopInput) => Promise<{
   agentInstanceId: string;
   afterSequence: number;
   text: string;

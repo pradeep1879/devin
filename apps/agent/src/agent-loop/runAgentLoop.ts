@@ -1,4 +1,3 @@
-import { Sandbox } from "e2b";
 import { buildAgentContext } from "../context/buildAgentContext";
 import { callModel } from "../llm/callModel";
 import { parseToolCall } from "../llm/parseToolCall";
@@ -6,40 +5,43 @@ import { createRunPreview } from '../streaming/runPreview'
 
 import type { RunAgentLoop } from "./agent-loop.type";
 import { saveAgentMessage } from "./saveAgentMessage";
-import { executeTool } from "../tools/bash/executeBash";
-
+import { executeBash } from "../tools/bash/executeBash";
+import { executeSubagents } from "../tools/subagent/executeSubagents";
+import { MAX_DEPTH } from "../tools/subagent/subagent.service";
+import type { ToolMessageContent } from "./message.types";
 import { compactAgentContext } from "../context/compaction";
 
 const MAX_ITERATIONS = 30;
-const ALLOW_SUBAGENTS = false;
+const ALLOW_SUBAGENTS = true;
 
 export const runAgentLoop: RunAgentLoop = async (input) => {
 
   const { runId, conversationId, agentInstanceId, 
-      sandboxId, workingDirectory, signal } = input;
+      sandbox, depth, workingDirectory, signal } = input;
 
   const run = { runId, conversationId };
 
   signal.throwIfAborted();
 
-  const model = process.env.OPENROUTER_MODEL?.trim();
-  if (!model) throw new Error("OPENROUTER_MODEL is missing");
+    const isMainAgent = depth === 0;
+    const allowSubagents = depth < MAX_DEPTH;
 
+    const model = process.env.OPENROUTER_MODEL?.trim();
+    if (!model) throw new Error("OPENROUTER_MODEL is missing");
 
-  const sandbox = await Sandbox.connect(sandboxId);
 
   for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
     signal.throwIfAborted();
 
     const { messages, afterSequence } = await buildAgentContext(input);
 
-    const preview = createRunPreview(runId)
+    const preview = isMainAgent ? createRunPreview(runId) : undefined;
 
     const { text, toolCalls, totalTokens } = await callModel({
       model,
       messages,
-      allowSubagents: ALLOW_SUBAGENTS,
-      onText: preview.onText,
+      allowSubagents,
+      onText: preview?.onText,
       signal,
     });
 
@@ -56,7 +58,7 @@ export const runAgentLoop: RunAgentLoop = async (input) => {
 
     const [first, ...rest] = calls;
     if (!first) {
-      preview.saving()
+      preview?.saving()
       // completeAgentRunIfIdle() saves the final reply after the checkpoint.
       return { agentInstanceId, afterSequence, text };
     }
@@ -66,14 +68,38 @@ export const runAgentLoop: RunAgentLoop = async (input) => {
       content: { text, toolCalls: [first, ...rest] },
     }, signal);
 
-    for (const call of calls) {
+    let index: number = 0;
+    while(index < calls.length){
       signal.throwIfAborted();
+      
+      const call = calls[index];
+      if (!call) {
+        throw new Error("INVALID_TOOL_CALL");
+      }
+      index++;
+      preview?.tool(call.name);
 
-      preview.tool(call.name)
+      let results: ToolMessageContent[];
+      if(call?.name === "bash"){
+        const result = await executeBash(call, sandbox, workingDirectory, signal)
+        results = [result];
+      }else{
+        const batch = [call];
+        while(index < calls.length){
+          const next = calls[index]!;
+          
+          if(next?.name !== "subagent"){
+            break;
+          }
+          batch.push(next);
+          index++;
+        }
+        results = await executeSubagents({parent: input, calls: batch, runAgentLoop})
+      }
 
-      const content = await executeTool({ call, sandbox, workingDirectory, signal });
-
-      await saveAgentMessage(run, agentInstanceId, { role: "TOOL", content }, signal);
+      for(const content of results){
+        await saveAgentMessage(run, agentInstanceId, { role: "TOOL", content}, signal)
+      }
     }
 
     await compactAgentContext({ ...input, model }, totalTokens);

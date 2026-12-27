@@ -24,7 +24,7 @@ export type SubagentToolCall = {
   }
 }
 
-export type ToolCall = BashToolCall | SubagentToolCall
+export type ToolCall = BashToolCall | SubagentToolCall 
 
 export type ToolMessageContent =
   | {
