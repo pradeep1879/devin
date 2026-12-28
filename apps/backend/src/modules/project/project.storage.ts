@@ -21,11 +21,11 @@ console.log("S3 configuration:", {
   processBucket: process.env.AWS_S3_BUCKET,
 });
 
-console.log("S3 resolved region:", await s3.config.region());
+console.log("S3 region:", await s3.config.region());
 //executes the specified executable directly, passing arguments separately.
 const execFileAsync = promisify(execFile);
 
-async function runGit(args: string[], cwd?: string, env?: NodeJS.ProcessEnv) {
+export async function runGit(args: string[], cwd?: string, env?: NodeJS.ProcessEnv) {
   const { stdout } = await execFileAsync("git", args, {
     cwd,
     env: {
@@ -37,38 +37,55 @@ async function runGit(args: string[], cwd?: string, env?: NodeJS.ProcessEnv) {
   return stdout.trim();
 }
 
+export async function getGitHubAuth(
+  cloneUrl: string,
+  installationId: number
+) {
+  if (!/^https:\/\/github\.com\/[\w-]+\/[\w.-]+\.git$/.test(cloneUrl)) {
+    throw new Error("Invalid GitHub repository URL");
+  }
+
+  const token = await generateInstallationToken(
+    installationId
+  );
+
+  const credentials = Buffer.from(
+    `x-access-token:${token}`
+  ).toString("base64");
+
+  return {
+    options: [
+      "--config-env=http.https://github.com/.extraHeader=GITHUB_AUTH_HEADER",
+      "-c", "http.followRedirects=false",
+      "-c", "credential.helper=",
+      "-c", "core.hooksPath=/dev/null",
+    ],
+
+    env: {
+      GITHUB_AUTH_HEADER: `Authorization: Basic ${credentials}`,
+      GIT_TERMINAL_PROMPT: "0",
+    },
+  };
+}
+
 
 export async function cloneRepository(
   cloneUrl: string,
   installationId: number,
   destination: string
 ){
-  if(!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\.git$/.test(cloneUrl)){
-    throw new Error("Invalid GitHub repository URL");
-  }
+  const auth = await getGitHubAuth(cloneUrl, installationId);
 
-  const token = await generateInstallationToken(installationId);
-
-  const credentials = Buffer.from(
-    `x-access-token:${token}` // username: password
-  ).toString("base64")
-
-  await runGit(
-    [
-      "--config-env=http.https://github.com/.extraHeader=GITHUB_AUTH_HEADER",
-      "-c",
-      "http.followRedirects=false",
+  await runGit([
+      ...auth.options,
       "clone",
-      "--no-checkout",
+      "--no-chekckout",
       cloneUrl,
-      destination,
+      destination
     ],
     undefined,
-    {
-      GITHUB_AUTH_HEADER:`Authorization: Basic ${credentials}`,
-      GIT_TERMINAL_PROMPT: "0"
-    }
-  );
+     auth.env
+  )
 
   return await runGit(
     ["symbolic-ref", "--short", "HEAD"],
