@@ -9,6 +9,7 @@ import sandboxRouter from "./modules/sandbox/sandbox.routes.ts";
 import messageRouter from "./modules/message/message.routes.ts";
 import conversationRouter from "./modules/conversations/conversation.routes.ts";
 import pullRequestRouter from "./modules/github-pr/pull-request.routes.ts";
+import diffRouter from "./modules/diff/diff.routes.ts"
 
 export const app = express();
 app.disable("x-powered-by");
@@ -32,6 +33,7 @@ app.use("/api/v1", conversationRouter);
 app.use("/api/v1/projects", projectRouter);
 app.use("/api/v1/conversations", messageRouter);
 app.use("/api/v1/conversations", pullRequestRouter);
+app.use("/api/v1/conversations", diffRouter);
 
 
 
