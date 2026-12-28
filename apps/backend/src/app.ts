@@ -1,16 +1,14 @@
 import cors from "cors";
 import express from "express";
 import { env } from "./config/env.ts";
-
 import { authApiRouter, betterAuthRouter } from "./modules/auth/auth.routes.ts";
-
 import { errorMiddleware } from "./middleware/error-handler.ts";
-
 import { githubRouter } from "./modules/github/github-routes.ts";
 import projectRouter from "./modules/project/project.routes.ts";
 import sandboxRouter from "./modules/sandbox/sandbox.routes.ts";
 import messageRouter from "./modules/message/message.routes.ts";
 import conversationRouter from "./modules/conversations/conversation.routes.ts";
+import pullRequestRouter from "./modules/github-pr/pull-request.routes.ts";
 
 export const app = express();
 app.disable("x-powered-by");
@@ -33,6 +31,7 @@ app.use("/api/v1/internal/sandbox", sandboxRouter);
 app.use("/api/v1", conversationRouter);
 app.use("/api/v1/projects", projectRouter);
 app.use("/api/v1/conversations", messageRouter);
+app.use("/api/v1/conversations", pullRequestRouter);
 
 
 
