@@ -65,7 +65,7 @@ if (betterAuthSecret.length < 32) {
 export const env = {
   port,
   backendUrl,
-  clientUrl,
+  clientUrl: new URL(clientUrl).origin,
   betterAuthSecret,
   googleClientId: required("GOOGLE_CLIENT_ID"),
   googleClientSecret: required("GOOGLE_CLIENT_SECRET"),

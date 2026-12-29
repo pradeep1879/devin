@@ -84,14 +84,14 @@ export const parseDiffStats = (
       throw new ApiError(404, "Missing file path in Git diff")
     }
 
-    if(code === "A"){
-      statusByPath.set(path, "ADDED")
-    }else if(code === "D"){
-      statusByPath.set(path, "DELETED")
-    }else if(code === "M"){
-      statusByPath.set(path, "MODIFIED")
-    }else{
-      throw new ApiError(409, "Unexpected Git file status")
+    if (code === "A") {
+      statusByPath.set(path, "ADDED");
+    } else if (code === "D") {
+      statusByPath.set(path, "DELETED");
+    } else if (code === "M" || code === "T") {
+      statusByPath.set(path, "MODIFIED");
+    } else {
+      throw new ApiError(409, "Unexpected Git file status");
     }
   }
 

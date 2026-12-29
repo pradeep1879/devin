@@ -79,7 +79,7 @@ export async function cloneRepository(
   await runGit([
       ...auth.options,
       "clone",
-      "--no-chekckout",
+      "--no-checkout",
       cloneUrl,
       destination
     ],

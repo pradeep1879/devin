@@ -14,7 +14,10 @@ export const WORKSPACE_PATH = "/home/user/workspace"; // destination where we cl
 
 export const createSandbox = async () => {
   const sandbox = await Sandbox.create({
-    timeoutMs: SANDBOX_TIMEOUT_MS
+    timeoutMs: SANDBOX_TIMEOUT_MS,
+    network: {
+      allowPublicTraffic: true,
+    }
   });
 
   return sandbox;

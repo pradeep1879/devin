@@ -1,14 +1,12 @@
 import { NotFoundError } from "e2b";
-import { prisma } from "../../infra/database/client"
-import { commitSandboxWorkspace, connectToSandbox, createSandbox, exportSandboxWorkspace, extendSandboxTimeout, killSandbox, pauseSandbox, restoreSandboxWorkspace, WORKSPACE_PATH } from "./sandbox.client";
-import { withConversationLock } from "@repo/db";
+import { prisma, withConversationLock, type Prisma } from "@repo/db";
+import { commitSandboxWorkspace, connectToSandbox, exportSandboxWorkspace, extendSandboxTimeout, killSandbox, pauseSandbox, restoreSandboxWorkspace, WORKSPACE_PATH } from "./sandbox.client";
 import { ApiError } from "../../shared/errors/application-error";
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from "node:os";
 import { uploadBundle } from "../project/project.storage";
 import { randomUUID } from "node:crypto";
-import type { Prisma } from "../../../../../packages/db/client";
 import { reserveSandboxPreparation } from "./preparation/reserveSandboxPreparation";
 import { prepareReservedSandbox, type PreparedSandbox } from "./preparation/prepareReservedSandbox";
 import { completeSandboxPreparation } from "./preparation/completeSandboxPreparation";

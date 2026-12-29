@@ -149,7 +149,7 @@ export const findExisintPullRequest = async (
   let status: "OPEN" | "CLOSED" | "MERGED";
   if(pr.merged_at){
     status = "MERGED";
-  }else if(pr.state === "OPEN") {
+  }else if(pr.state === "open") {
     status = "OPEN"
   }else {
     status = "CLOSED"
@@ -243,7 +243,7 @@ export const publishConversation = async (
           base: context.baseBranch
         }
       );
-      
+
       pr = {
         prNumber: data.number,
         prUrl: data.html_url,
@@ -262,7 +262,7 @@ export const publishConversation = async (
         throw error
       }
     }
-  }else if(pr.status === "OPEN" || pr.headCommit !== context.baseCommit){
+  }else if(pr.status === "OPEN" && pr.headCommit !== context.currentCommit){
     // pushing to the same branch , updates the open pr
     await pushConversationBranch(context);
     action = "UPDATED"

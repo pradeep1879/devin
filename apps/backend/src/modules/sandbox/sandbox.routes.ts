@@ -74,8 +74,10 @@ sandboxRouter.post("/release", async (req, res) => {
 sandboxRouter.post("/checkpoint", async (req, res) => {
   const parsed = sandboxRequestSchema.safeParse(req.body);
 
-  if(!parsed.success){
-    throw new Error("Invalid sandbox requrest")
+  if (!parsed.success) {
+    return res.status(400).json({
+      message: "Invalid sandbox request",
+    });
   }
 
   const { conversationId, runId } = parsed.data;

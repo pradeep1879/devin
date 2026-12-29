@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { prisma } from "../../infra/database/client";
+import { prisma } from "@repo/db";
 import { syncInstallationRepositories } from "./github-service";
 import { env } from "../../config/env";
 

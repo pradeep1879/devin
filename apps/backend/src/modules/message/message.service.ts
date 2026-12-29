@@ -1,4 +1,5 @@
 import { prisma, withConversationLock, findUserRunStatus } from "@repo/db"
+import { recoverExpiredPreparation } from "../sandbox/preparation/recoverExpiredPreparation";
 import { ApiError } from "../../shared/errors/application-error"
 
 function handleConversationError(error: unknown): never {
@@ -35,9 +36,15 @@ export const sendMessage = async (
           userId
         },
       },
-      select:{
-        activeRun:{
-          select:{
+      select: {
+        sandbox: {
+          select: {
+            status: true,
+            preparationId: true,
+          }
+        },
+        activeRun: {
+          select: {
             id: true,
             conversationId: true,
             status: true,
@@ -51,7 +58,11 @@ export const sendMessage = async (
       throw new ApiError(404, "Conversation not found.")
     }
 
-    const { activeRun } = conversation;
+    const { activeRun, sandbox } = conversation;
+
+    if (!activeRun && sandbox?.status === "CREATING") {
+       await recoverExpiredPreparation(tx, conversationId, sandbox.preparationId);
+    }
     
     if(activeRun &&  ( activeRun.conversationId !== conversationId || activeRun.cancelRequestedAt !== null || 
         (activeRun.status !== "QUEUED" && activeRun.status !== "RUNNING"))) {

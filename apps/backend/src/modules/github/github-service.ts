@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { redis } from "../../infra/redis/connection";
 import { env } from "../../config/env";
-
+import { redis } from "../../utils/redis/connection"
 import { getGitHubUserAccessToken, getInstallationOctokit, githubApp } from "./github-client"
 import { ApiError } from "../../shared/errors/application-error";
 import { prisma } from "@repo/db";
@@ -50,14 +49,9 @@ const saveVerifiedInstallation = async (
   userId: string,
   githubUserId: bigint
 ) => {
-   if (
-    !Number.isSafeInteger(installationId) ||
-    installationId <= 0 ||
-    !Number.isSafeInteger(githubUserId) ||
-    githubUserId <= 0
-  ) {
-    throw new Error("Invalid installation ID or GitHub user ID");
-  }
+    if(!Number.isSafeInteger(installationId) || installationId <= 0 || githubUserId <= 0n){
+        throw new Error("Invalid installation ID or GitHub user ID");
+    }
 
 
   // verify installation state directly with github
@@ -66,10 +60,7 @@ const saveVerifiedInstallation = async (
       installation_id: installationId
     }
   );
-  if (
-    data.id !== installationId ||
-    data.target_type !== "User" ||
-    !data.account ||
+  if(data.id !== installationId || data.target_type !== "User" || !data.account || 
     toGitHubUserId(data.account.id) !== githubUserId ||
     data.suspended_at
   ) {
