@@ -15,6 +15,9 @@ const result = await Bun.build({
   target: "browser",
   sourcemap: "linked",
   define: {
+    "process.env.BUN_PUBLIC_AGENT_ORIGIN": JSON.stringify(
+      process.env.BUN_PUBLIC_AGENT_ORIGIN || "http://localhost:3006",
+    ),
     "process.env.NODE_ENV": JSON.stringify("production"),
   },
 });

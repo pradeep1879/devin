@@ -1,75 +1,27 @@
-import { apiClient } from "../../../lib/api-client";
-import type { GitHubRepository } from "../../github/services/github-api";
-
-export type CreateProjectInput = {
-  name: string;
-  description?: string;
-  source: "GITHUB";
-  githubRepositoryId: string;
-  githubBranch?: string;
-};
-
+import { apiClient as api } from "@/lib/api-client";
 export type Project = {
   id: string;
   name: string;
-  description: string | null;
-  source: "GITHUB" | "UPLOAD";
-  userId: string;
+  source: "GITHUB" | "EMPTY";
   githubRepositoryId: string | null;
   githubBranch: string | null;
-  createdAt: string;
+  currentCommit: string | null;
   updatedAt: string;
 };
-
-export type ProjectListItem = Project & {
-  githubRepository: {
-    id: string;
-    name: string;
-    owner: string;
-    fullName: string;
-    defaultBranch: string | null;
-    htmlUrl: string;
-  } | null;
-};
-
-type ApiEnvelope<T> = {
-  success: boolean;
-  message: string;
-  data: T;
-};
-
-export function buildCreateProjectInput(
-  repository: GitHubRepository,
-  name: string,
-  description: string,
-): CreateProjectInput {
-  const trimmedName = name.trim();
-  const trimmedDescription = description.trim();
-
-  return {
-    name: trimmedName || repository.name,
-    ...(trimmedDescription ? { description: trimmedDescription } : {}),
-    source: "GITHUB",
-    githubRepositoryId: repository.id,
-    ...(repository.defaultBranch
-      ? { githubBranch: repository.defaultBranch }
-      : {}),
-  };
+export type CreateProjectInput = { name: string } | { repositoryId: string };
+const path = "/v1/projects";
+export async function createProject(input: CreateProjectInput) {
+  return "name" in input
+    ? (await api.post<Project>(path, { name: input.name.trim() })).data
+    : (
+        await api.post<Project>(path + "/import", {
+          repositoryId: input.repositoryId,
+        })
+      ).data;
 }
-
-export async function createProject(
-  input: CreateProjectInput,
-): Promise<Project> {
-  const response = await apiClient.post<ApiEnvelope<Project>>(
-    "/v1/projects",
-    input,
-  );
-  return response.data.data;
+export async function getProjects({ signal }: { signal: AbortSignal }) {
+  return (await api.get<Project[]>(path, { signal })).data;
 }
-
-export async function getProjects(): Promise<ProjectListItem[]> {
-  const response = await apiClient.get<ApiEnvelope<ProjectListItem[]>>(
-    "/v1/projects",
-  );
-  return response.data.data;
+export async function getProject(id: string, signal: AbortSignal) {
+  return (await api.get<Project>(path + "/" + id, { signal })).data;
 }

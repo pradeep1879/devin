@@ -18,7 +18,7 @@ export function getApiErrorMessage(error: unknown, fallback: string): string {
       return "Your session expired. Sign in again and retry.";
     }
     if (error.response?.status === 403) {
-      return "You do not have access to create a project from this repository.";
+      return "Access denied. Check your permissions.";
     }
     if (!error.response) {
       return "Could not reach the server. Check your connection and try again.";
@@ -27,3 +27,16 @@ export function getApiErrorMessage(error: unknown, fallback: string): string {
 
   return error instanceof Error && error.message ? error.message : fallback;
 }
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (
+      axios.isAxiosError(error) &&
+      error.response?.status === 401 &&
+      typeof window !== "undefined"
+    )
+      window.dispatchEvent(new Event("session-expired"));
+    return Promise.reject(error);
+  },
+);

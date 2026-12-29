@@ -1,112 +1,55 @@
-import { afterEach, expect, test } from "bun:test";
-import type { AxiosAdapter } from "axios";
-import { apiClient, getApiErrorMessage } from "../../../lib/api-client";
-import type { GitHubRepository } from "../../github/services/github-api";
-import {
-  buildCreateProjectInput,
-  createProject,
-  type Project,
-} from "./projects-api";
-
-const originalAdapter = apiClient.defaults.adapter;
-
-const repository: GitHubRepository = {
-  id: "internal-repository-row-id",
-  repositoryId: "github-repository-id",
-  name: "cloud-agent",
-  owner: "pradeep1879",
-  description: null,
-  language: "TypeScript",
-  defaultBranch: "main",
-  fullName: "pradeep1879/cloud-agent",
-  htmlUrl: "https://github.com/pradeep1879/cloud-agent",
-  isPrivate: false,
-  visibility: "public",
-  installation: {
-    installationId: "installation-id",
-    accountLogin: "pradeep1879",
-    accountType: "User",
-    status: "ACTIVE",
-    htmlUrl: null,
-  },
-};
-
+import { test, expect, afterEach } from "bun:test";
+import { apiClient, getApiErrorMessage } from "@/lib/api-client";
+import { createProject, getProjects, getProject } from "./projects-api";
+const original = apiClient.defaults.adapter;
 afterEach(() => {
-  apiClient.defaults.adapter = originalAdapter;
+  apiClient.defaults.adapter = original;
 });
-
-test("defaults an empty project name to the selected repository name", () => {
-  expect(buildCreateProjectInput(repository, "  ", "  ")).toEqual({
-    name: "cloud-agent",
-    source: "GITHUB",
-    githubRepositoryId: "internal-repository-row-id",
-    githubBranch: "main",
-  });
-});
-
-test("trims optional project values and keeps the repository separate", () => {
-  expect(
-    buildCreateProjectInput(repository, "  Workspace  ", "  Personal tools  "),
-  ).toEqual({
-    name: "Workspace",
-    description: "Personal tools",
-    source: "GITHUB",
-    githubRepositoryId: "internal-repository-row-id",
-    githubBranch: "main",
-  });
-});
-
-test("posts a project to the versioned API and returns its created record", async () => {
-  const project: Project = {
-    id: "project-id",
-    name: "cloud-agent",
-    description: null,
-    source: "GITHUB",
-    userId: "user-id",
-    githubRepositoryId: "internal-repository-row-id",
-    githubBranch: "main",
-    createdAt: "2026-11-28T00:00:00.000Z",
-    updatedAt: "2026-11-28T00:00:00.000Z",
+test("uses direct records and internal UUID for import", async () => {
+  const calls: unknown[] = [];
+  const record = {
+    id: "one",
+    name: "a",
+    source: "EMPTY" as const,
+    githubRepositoryId: null,
+    githubBranch: null,
+    currentCommit: null,
+    updatedAt: "",
   };
-  let sentUrl = "";
-  let sentMethod = "";
-  let sentBody: unknown;
-  const adapter: AxiosAdapter = async (config) => {
-    sentUrl = config.url ?? "";
-    sentMethod = config.method ?? "";
-    sentBody = JSON.parse(String(config.data));
+  apiClient.defaults.adapter = async (config) => {
+    calls.push([
+      apiClient.getUri(config),
+      config.method,
+      config.data && JSON.parse(config.data),
+    ]);
     return {
-      data: { success: true, message: "Project created", data: project },
-      status: 201,
-      statusText: "Created",
-      headers: {},
       config,
+      data:
+        config.method === "get" && config.url === "/v1/projects"
+          ? [record]
+          : record,
+      status: 200,
+      statusText: "OK",
+      headers: {},
     };
   };
-  apiClient.defaults.adapter = adapter;
-
-  const result = await createProject(
-    buildCreateProjectInput(repository, "", ""),
-  );
-
-  expect(sentUrl).toBe("/v1/projects");
-  expect(sentMethod).toBe("post");
-  expect(sentBody).toEqual({
-    name: "cloud-agent",
-    source: "GITHUB",
-    githubRepositoryId: "internal-repository-row-id",
-    githubBranch: "main",
-  });
-  expect(result).toEqual(project);
+  const signal = new AbortController().signal;
+  expect(await createProject({ name: "  a  " })).toEqual(record);
+  expect(await createProject({ repositoryId: "internal" })).toEqual(record);
+  expect(await getProjects({ signal })).toEqual([record]);
+  expect(await getProject("one", signal)).toEqual(record);
+  expect(calls).toEqual([
+    ["/api/v1/projects", "post", { name: "a" }],
+    ["/api/v1/projects/import", "post", { repositoryId: "internal" }],
+    ["/api/v1/projects", "get", undefined],
+    ["/api/v1/projects/one", "get", undefined],
+  ]);
 });
-
-test("shows the API's useful error message", () => {
-  const apiError = {
-    isAxiosError: true,
-    response: { status: 404, data: { message: "Repository is unavailable" } },
-  };
-
-  expect(getApiErrorMessage(apiError, "Could not create project")).toBe(
-    "Repository is unavailable",
-  );
+test("surfaces API messages", () => {
+  expect(
+    getApiErrorMessage(
+      { isAxiosError: true, response: { data: { message: "Access lost" } } },
+      "fallback",
+    ),
+  ).toBe("Access lost");
 });

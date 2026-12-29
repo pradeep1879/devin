@@ -16,8 +16,10 @@
     "axios": "^1.21.1",
     "better-auth": "^1.7.28",
     "bun-plugin-tailwind": "^0.1.2",
+    "lucide-react": "^1.96.0",
     "react": "^19",
     "react-dom": "^19",
+    "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.7",
     "sonner": "^2.0.8",
     "tailwindcss": "^4.1.11"

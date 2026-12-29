@@ -8,3 +8,11 @@ export function useProjects() {
     queryFn: getProjects,
   });
 }
+
+import { getProject } from "../services/projects-api";
+export function useProject(id: string) {
+  return useQuery({
+    queryKey: projectQueryKeys.detail(id),
+    queryFn: ({ signal }) => getProject(id, signal),
+  });
+}

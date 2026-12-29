@@ -1,3 +1,4 @@
+import { apiClient } from "@/lib/api-client";
 export type GitHubInstallationStatus = "ACTIVE" | "SUSPENDED" | "DELETED";
 
 export type GitHubInstallation = {
@@ -37,23 +38,16 @@ type ApiResponse<T> = { success: true } & T;
 
 async function request<T>(
   path: string,
-  init: RequestInit = {},
+  init: { method?: "POST"; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<ApiResponse<T>> {
-  const response = await fetch(`/api/github${path}`, {
-    ...init,
-    credentials: "include",
-    headers: {
-      ...(init.body ? { "content-type": "application/json" } : {}),
-      ...init.headers,
-    },
-  });
-
-  const body = (await response.json().catch(() => null)) as {
-    message?: string;
-  } | null;
-  if (!response.ok)
-    throw new Error(body?.message ?? "GitHub integration request failed");
-  return body as ApiResponse<T>;
+  return (
+    await apiClient.request<ApiResponse<T>>({
+      url: "/github" + path,
+      method: init.method,
+      signal: init.signal,
+      data: init.body,
+    })
+  ).data;
 }
 
 export async function startGitHubInstallation(): Promise<string> {
@@ -61,14 +55,23 @@ export async function startGitHubInstallation(): Promise<string> {
   return result.url;
 }
 
+type GitHubSetupResponse =
+  | {
+      authorizationRequired: true;
+      url: string;
+    }
+  | {
+      authorizationRequired?: false;
+    };
+
 export async function completeGitHubSetup(input: {
   installationId: number;
   setupAction: string;
   state: string;
-}): Promise<void> {
-  await request<{ message: string }>("/setup", {
+}): Promise<GitHubSetupResponse> {
+  return request<GitHubSetupResponse>("/setup", {
     method: "POST",
-    body: JSON.stringify(input),
+    body: input,
   });
 }
 
@@ -77,7 +80,7 @@ export async function refreshGitHubInstallation(
 ): Promise<void> {
   await request<{ message: string }>("/setup/update", {
     method: "POST",
-    body: JSON.stringify({ installationId }),
+    body: { installationId },
   });
 }
 

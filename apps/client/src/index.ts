@@ -1,58 +1,46 @@
 import { serve } from "bun";
 import index from "./index.html";
 
+const backend = new URL(process.env.BACKEND_URL || "http://127.0.0.1:3005");
+async function proxy(request: Request, server: Bun.Server<unknown>) {
+  const url = new URL(request.url);
+  // Sandbox preparation, dependency installation and server startup can take minutes.
+  const startingPreview =
+    request.method === "POST" &&
+    /^\/api\/v1\/conversations\/[^/]+\/preview\/?$/.test(url.pathname);
+  if (startingPreview) server.timeout(request, 0);
+  if (
+    !/^\/api\/(auth|github|v1\/(projects|conversations))(\/|$)/.test(
+      url.pathname,
+    )
+  )
+    return new Response(null, { status: 404 });
+  const headers = new Headers(request.headers);
+  headers.delete("host");
+  headers.set("accept-encoding", "identity");
+  try {
+    return await fetch(backend.origin + url.pathname + url.search, {
+      method: request.method,
+      headers,
+      body: request.body,
+      redirect: "manual",
+      signal: startingPreview
+        ? AbortSignal.any([request.signal, AbortSignal.timeout(7 * 60_000)])
+        : request.signal,
+    });
+  } catch {
+    return Response.json(
+      { message: "Backend unavailable. Try again shortly." },
+      { status: 502 },
+    );
+  }
+}
 const server = serve({
-  port: Number(process.env.CLIENT_PORT ?? process.env.PORT ?? 3000),
-  routes: {
-    "/api/auth/*": proxyBackend,
-    "/api/github/*": proxyBackend,
-    "/api/v1/projects": proxyBackend,
-    "/api/v1/projects/*": proxyBackend,
-
-    // Serve index.html for all unmatched routes.
-    "/*": index,
-
-    "/api/hello": {
-      GET() {
-        return Response.json({
-          message: "Hello, world!",
-          method: "GET",
-        });
-      },
-      PUT() {
-        return Response.json({
-          message: "Hello, world!",
-          method: "PUT",
-        });
-      },
-    },
-
-    "/api/hello/:name": (req) => {
-      const name = req.params.name;
-      return Response.json({
-        message: `Hello, ${name}!`,
-      });
-    },
-  },
-
+  port: Number(process.env.CLIENT_PORT ?? process.env.PORT ?? 3001),
+  routes: { "/api/*": proxy, "/*": index },
   development: process.env.NODE_ENV !== "production" && {
-    // Enable browser hot reloading in development
     hmr: true,
-
-    // Echo console logs from the browser to the server
     console: true,
   },
 });
-
-async function proxyBackend(request: Request): Promise<Response> {
-  const upstreamUrl = new URL(request.url);
-  upstreamUrl.protocol = "http:";
-  upstreamUrl.hostname = "127.0.0.1";
-  upstreamUrl.port = "3005";
-
-  const upstreamRequest = new Request(upstreamUrl, request);
-  upstreamRequest.headers.delete("host");
-  return fetch(upstreamRequest);
-}
-
-console.log(`🚀 Server running at ${server.url}`);
+console.log("Cloud Agent", server.url);
