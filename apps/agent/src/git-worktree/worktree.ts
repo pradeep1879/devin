@@ -53,7 +53,6 @@ export const commitWorkTree = async ({
 }
 
 
-
 export const createWorkTree = async (
   { sandbox, workingDirectory, signal }: WorkTree,
   childAgentId: string,
@@ -153,7 +152,7 @@ export const removeWorkTree = async(
     throw new Error("INVALID_COMMIT");
   }
 
-  const { stdout } = await sandbox.commands.run(
+  const { stdout } = await sandbox.commands.run(  
     `
     set -e
 
@@ -165,7 +164,22 @@ export const removeWorkTree = async(
 
     # keep the checkout if anything changed after the merge
     current=$(git -C "$child" rev-parse HEAD)
-    changes=$(git -C "$child" status --porcelain --ignored)
+
+    if [ "$current" != "${childCommit}" ]; then
+      exit 0
+    fi
+
+    # only these ignored folders can go with the worktree
+    changes=$(git -C "$child" status --porcelain --ignored=matching --untracked-files=normal)
+
+    while IFS= read -r entry; do
+      case "$entry" in
+        ""|"!! node_modules/"|"!! dist/"|"!! .next/") continue ;;
+        *) exit 0 ;;
+      esac
+    done <<EOF
+    $changes
+    EOF
 
     if [ "$current" != "${childCommit}" ] || [ -n "$changes" ]; then
       exit 0

@@ -12,7 +12,6 @@ import type { ToolMessageContent } from "./message.types";
 import { compactAgentContext } from "../context/compaction";
 
 const MAX_ITERATIONS = 30;
-const ALLOW_SUBAGENTS = true;
 
 export const runAgentLoop: RunAgentLoop = async (input) => {
 
@@ -49,7 +48,7 @@ export const runAgentLoop: RunAgentLoop = async (input) => {
 
     // Validate the entire batch before saving or executing any call.
     const calls = toolCalls.map((rawCall) => {
-      const parsed = parseToolCall(rawCall, ALLOW_SUBAGENTS);
+      const parsed = parseToolCall(rawCall, allowSubagents);
 
       if (!parsed.success) throw new Error(parsed.error);
       

@@ -99,7 +99,23 @@ export const executeSubagents = async ({
       continue;
     }
 
-    await removeWorkTree(parent, childAgentId, childCommit);
+    try {
+      const removed = await removeWorkTree(
+        parent,
+        childAgentId,
+        childCommit
+      );
+
+      if (!removed) {
+        console.warn(`Skipped cleanup for ../agent-${childAgentId}`);
+      }
+    } catch (error) {
+      parent.signal.throwIfAborted();
+
+      console.warn(`Cleanup failed for ../agent-${childAgentId}`, error);
+    }
+
+    
     results.push({ callId, name: "subagent", result: { childAgentId, text } });
   }
 

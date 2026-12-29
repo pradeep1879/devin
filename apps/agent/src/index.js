@@ -24,15 +24,15 @@
 // printName();
 
 
-const greetUser = {
-  name : "Rahul",
-  age: 25,
-  greet:  () => {
-    console.log(`Welcome to 100xSchool ${newName}`)
-  }
-}
+// const greetUser = {
+//   name : "Rahul",
+//   age: 25,
+//   greet:  () => {
+//     console.log(`Welcome to 100xSchool ${newName}`)
+//   }
+// }
 
-greetUser.greet();
+// greetUser.greet();
 
 // function createCounter() {
 //   let count = 0;
@@ -56,3 +56,4 @@ greetUser.greet();
 
 
 // console.log(a)
+

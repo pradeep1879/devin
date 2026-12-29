@@ -17,7 +17,7 @@ export const startAgentWorker = async (
     async (job) => {
       const { runId, conversationId } = job.data ?? {}
 
-      console.log("agent worker job", job);
+      console.log("agent worker job", job.name, job.data);
 
       if(job.name !== "execute" || typeof runId !== "string" || !runId.trim() || typeof conversationId !== "string" || !conversationId.trim()){
         throw new Error("Job data is not valid")
@@ -78,8 +78,10 @@ export const startAgentWorker = async (
 
   worker.on("failed", (job, error) => {
     console.log("Agent worker is failed",{ 
-      JobId: job?.id,
-      error: error.name
+     jobId: job?.id,
+      runId: job?.data?.runId,
+      conversationId: job?.data?.conversationId,
+      error: error.message,
       })
   })
 

@@ -6,12 +6,14 @@ import { CommandExitError, TimeoutError, type CommandHandle } from "e2b";
 
 const COMMAND_TIMEOUT_MS = 60_000;
 
+
 export type ExecuteToolInput = {
   call: ToolCall;
   sandbox: Sandbox;
   workingDirectory: string;
   signal: AbortSignal;
 };
+
 
 
 export const executeBash = async (
