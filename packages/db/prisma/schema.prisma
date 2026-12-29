@@ -238,6 +238,7 @@ model AgentRun {
   activeConversation Conversation?  @relation("ActiveConversationRun")
 
   status             AgentRunStatus @default(QUEUED)
+  recoveryCount      Int            @default(0)
 
   cancelRequestedAt  DateTime?
   error              String?
