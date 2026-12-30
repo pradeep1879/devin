@@ -1,0 +1,28 @@
+--- a/apps/backend/src/middleware/require-user.ts
++++ b/apps/backend/src/middleware/require-user.ts
+@@ -1,6 +1,21 @@
+ import { createRequireAuth } from "@repo/auth";
++import type { RequestHandler } from "express";
+ import { getAuthSession } from "../modules/auth/auth.service";
+ 
+-export const requireAuth = createRequireAuth(
+-  getAuthSession
+-);
+\ No newline at end of file
++const authenticate = createRequireAuth(getAuthSession);
++const ids = process.env.CLOUD_AGENT_USER_IDS?.trim();
++const allowed = new Set(ids?.split(",").map(id => id.trim()).filter(Boolean));
++
++export const requireAuth: RequestHandler = (req, res, next) =>
++  authenticate(req, res, (error) => {
++    if (error) return next(error);
++    const id = res.locals.authSession?.user.id;
++    if (ids && (!id || !allowed.has(id))) {
++      res.status(403).json({
++        success: false,
++        message: "This account has not been granted access to the private demo.",
++      });
++      return;
++    }
++    next();
++  });

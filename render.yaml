@@ -1,0 +1,113 @@
+# Both services build from the monorepo root. Select the same region for both.
+services:
+  - type: web
+    name: cloud-agent-api
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: bash deploy/hosted/render-build.sh
+    startCommand: bash deploy/hosted/render-start.sh api
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "24.22.1"
+      - key: BUN_VERSION
+        value: "1.4.4"
+      - key: SITE_URL
+        sync: false
+      - key: BETTER_AUTH_SECRET
+        generateValue: true
+      - key: AGENT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: E2B_API_KEY
+        sync: false
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      - key: AWS_REGION
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_S3_BUCKET
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_APP_SLUG
+        sync: false
+      - key: GITHUB_APP_ID
+        sync: false
+      - key: GITHUB_PRIVATE_KEY
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_WEBHOOK_SECRET
+        sync: false
+
+  # This must accept incoming HTTP requests for authenticated EventSource streams.
+  - type: web
+    name: cloud-agent-runner
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: bash deploy/hosted/render-build.sh
+    startCommand: bash deploy/hosted/render-start.sh agent
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "24.22.1"
+      - key: BUN_VERSION
+        value: "1.4.4"
+      - key: BACKEND_URL
+        fromService:
+          type: web
+          name: cloud-agent-api
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: SITE_URL
+        fromService:
+          type: web
+          name: cloud-agent-api
+          envVarKey: SITE_URL
+      - key: BETTER_AUTH_SECRET
+        fromService:
+          type: web
+          name: cloud-agent-api
+          envVarKey: BETTER_AUTH_SECRET
+      - key: AGENT_SECRET
+        fromService:
+          type: web
+          name: cloud-agent-api
+          envVarKey: AGENT_SECRET
+      - key: DATABASE_URL
+        fromService:
+          type: web
+          name: cloud-agent-api
+          envVarKey: DATABASE_URL
+      - key: REDIS_URL
+        fromService:
+          type: web
+          name: cloud-agent-api
+          envVarKey: REDIS_URL
+      - key: E2B_API_KEY
+        fromService:
+          type: web
+          name: cloud-agent-api
+          envVarKey: E2B_API_KEY
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OPENROUTER_MODEL
+        sync: false
