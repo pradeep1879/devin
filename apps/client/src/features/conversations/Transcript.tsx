@@ -43,7 +43,7 @@ const Entry = memo(function Entry({ message: m }: { message: Message }) {
     </article>
   );
 });
-function Activity({ status, active }: { status: string; active: boolean }) {
+function Activity({ status, active, failure }: { status: string; active: boolean, failure?: string }) {
   if (!active && !["Completed", "Cancelled", "Run failed"].includes(status))
     return null;
   const failed = status === "Run failed";
@@ -67,7 +67,12 @@ function Activity({ status, active }: { status: string; active: boolean }) {
       ) : (
         <CheckCheck />
       )}
-      {failed ? "Run failed. You can send a follow-up to try again." : status}
+      <span>
+        
+      {failed
+        ? failure || "Run failed. You can send a follow-up to try again."
+        : status}
+    </span>
       {active && (
         <div className="dots">
           <i />
@@ -82,12 +87,14 @@ export function Transcript({
   messages,
   text,
   status,
+  failure,
   active,
   onReview,
 }: {
   messages: Message[];
   text?: string;
   status: string;
+  failure?: string;
   active: boolean;
   onReview?: () => void;
 }) {
@@ -95,6 +102,9 @@ export function Transcript({
   const column = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
   const live = useDeferredValue(text);
+
+  console.log("failure from client", failure);
+  
   useLayoutEffect(() => {
     const box = ref.current!;
     if (!follow) return;

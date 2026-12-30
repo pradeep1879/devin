@@ -26,14 +26,28 @@ export function snapshot(previous: Progress, event: Snapshot): Progress {
   };
 }
 const runPath = (id: string, run: string) => path(id) + "/runs/" + run;
-export async function readStatus(id: string, run: string, signal: AbortSignal) {
-  const { data } = await api.get<{ runId: string; status: Status }>(
+
+export async function readStatus(
+  id: string,
+  run: string,
+  signal: AbortSignal
+) {
+  const { data } = await api.get<{
+    runId: string;
+    status: Status;
+    failure?: string;
+  }>(
     runPath(id, run),
-    { signal, timeout: 15000 },
+    { signal, timeout: 15000 }
   );
-  if (data.runId !== run) throw new Error("Unexpected run response");
-  return data.status;
+
+  if (data.runId !== run) {
+    throw new Error("Unexpected run response");
+  }
+
+  return data;
 }
+
 export const cancel = async (id: string, run: string) =>
   (await api.post<{ id: string; status: Status }>(runPath(id, run) + "/cancel"))
     .data;
@@ -70,7 +84,7 @@ export function watch(
   }
   async function check() {
     try {
-      status(await readStatus(id, run, controller.signal));
+      status((await readStatus(id, run, controller.signal)).status);
     } catch {
       /* A network failure will be retried by the polling loop. */
     }

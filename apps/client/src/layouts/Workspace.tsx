@@ -88,6 +88,7 @@ function Room({ c }: { c: Conversation }) {
                 messages={messages.data}
                 active={run.active}
                 status={run.status}
+                failure={run.failure}
                 text={run.text}
                 onReview={
                   !panel &&

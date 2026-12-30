@@ -36,8 +36,18 @@ export function useRun(c: Conversation, lastRun?: string) {
   const [progress, setProgress] = useState<Progress>();
   const previous = useQuery({
     queryKey: ["last-run", c.id, lastRun],
-    enabled: !run && !progress && !!lastRun,
-    queryFn: ({ signal }) => readStatus(c.id, lastRun!, signal),
+
+    enabled:
+      !run &&
+      !!lastRun &&
+      (
+        !progress ||
+        !terminal(progress.status) ||
+        progress.status === "FAILED"
+      ),
+
+    queryFn: ({ signal }) =>
+      readStatus(c.id, lastRun!, signal),
   });
   const [uncertain, setUncertain] = useState(() =>
     client.getQueryData<string>(["uncertain", c.id]),
@@ -132,7 +142,9 @@ export function useRun(c: Conversation, lastRun?: string) {
   };
   const active = !!run;
   let status = "Ready";
-  if (previous.data && terminal(previous.data)) status = labels[previous.data];
+  if (previous.data && terminal(previous.data.status)) {
+    status = labels[previous.data.status];
+  }
   if (active) status = "Connecting";
   if (progress && (active || terminal(progress.status)))
     status = progress.activity ?? labels[progress.status];
@@ -147,6 +159,12 @@ export function useRun(c: Conversation, lastRun?: string) {
     active,
     stopping: active && stopping === run,
     status,
+
+    failure:
+      !active && status === labels.FAILED
+        ? previous.data?.failure
+        : undefined,
+
     text: active ? progress?.text : undefined,
     notice:
       active && uncertain === run && progress?.status !== "RUNNING"
