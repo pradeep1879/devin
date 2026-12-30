@@ -1,0 +1,38 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "bun install --frozen-lockfile --ignore-scripts",
+  "buildCommand": "if [ -z \"$RENDER_API_URL$RENDER_AGENT_URL\" ]; then mkdir -p dist && echo '<h1>Cloud Agent</h1>Connect Render and redeploy.' >dist/index.html; else BUN_PUBLIC_AGENT_ORIGIN=https://${VERCEL_PROJECT_PRODUCTION_URL:?} bun run build; fi",
+  "outputDirectory": "dist",
+  "routes": [
+    {
+      "src": "^/api/v1/conversations/([^/]+)/runs/([^/]+)/stream/?$",
+      "dest": "${RENDER_AGENT_URL}/api/v1/conversations/$1/runs/$2/stream",
+      "env": [
+        "RENDER_AGENT_URL"
+      ],
+      "headers": {
+        "Cache-Control": "private, no-store",
+        "x-vercel-enable-rewrite-caching": "0"
+      }
+    },
+    {
+      "src": "^/api/((?:auth|github|v1/(?:auth|projects|conversations))(?:/.*)?)$",
+      "dest": "${RENDER_API_URL}/api/$1",
+      "env": [
+        "RENDER_API_URL"
+      ],
+      "headers": {
+        "Cache-Control": "private, no-store",
+        "x-vercel-enable-rewrite-caching": "0"
+      }
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "^/(?:login|signup|github/setup|conversations/[^/]+)/?$",
+      "dest": "/index.html"
+    }
+  ]
+}
