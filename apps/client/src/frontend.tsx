@@ -1,3 +1,4 @@
+import { ClientBoundary } from "./components/ui/ClientBoundary";
 import { StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
@@ -8,7 +9,9 @@ const elem = document.getElementById("root")!;
 const app = (
   <StrictMode>
     <BrowserRouter>
-      <App />
+      <ClientBoundary>
+        <App />
+      </ClientBoundary>
     </BrowserRouter>
   </StrictMode>
 );

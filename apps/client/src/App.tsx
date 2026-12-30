@@ -9,11 +9,14 @@ import { AuthPage } from "./features/auth/pages/AuthPage";
 import { GitHubSetupPage } from "./features/github/pages/GitHubSetupPage";
 import { HomePage } from "./features/home/pages/HomePage";
 import { Workspace } from "./layouts/Workspace";
-import { Brand, Loading } from "./components/ui";
+import { Shell } from "./layouts/Shell";
+import { Brand, Splash } from "./components/ui";
 
 type Session = ReturnType<typeof useAuthSession>["data"];
 export function App() {
   const session = useAuthSession();
+  const authenticated =
+    session.data?.session?.id && session.data.user?.id ? session.data : null;
   useEffect(() => {
     function expired() {
       void session.refetch();
@@ -39,22 +42,27 @@ export function App() {
   }, [session.refetch]);
   return (
     <main>
-      <Toaster theme="dark" position="top-right" />
+      <Toaster
+        theme="dark"
+        position="top-center"
+        closeButton
+        duration={3500}
+        visibleToasts={3}
+      />
       {session.isPending ? (
-        <div className="wrap py-10">
-          <Brand />
-          <Loading />
-        </div>
+        <Splash />
       ) : session.error ? (
-        <div className="empty">
+        <div className="splash">
           <Brand />
           <p>Couldn’t check your session. Check your connection.</p>
-          <button onClick={() => session.refetch()}>Retry</button>
+          <button className="btn" onClick={() => session.refetch()}>
+            Retry
+          </button>
         </div>
       ) : (
         <Screens
-          key={session.data?.session.id ?? "guest"}
-          session={session.data}
+          key={authenticated?.session.id ?? "guest"}
+          session={authenticated}
         />
       )}
     </main>
@@ -97,17 +105,19 @@ function Screens({ session }: { session: Session }) {
           element={
             <ProtectedRoute session={session}>
               <Routes>
+                <Route path="/github/setup" element={<GitHubSetupPage />} />
                 <Route
-                  path="/"
                   element={
-                    <HomePage
+                    <Shell
                       name={session?.user.name ?? ""}
                       email={session?.user.email ?? ""}
+                      userId={session?.user.id ?? ""}
                     />
                   }
-                />
-                <Route path="/github/setup" element={<GitHubSetupPage />} />
-                <Route path="/conversations/:id" element={<Workspace />} />
+                >
+                  <Route path="/" element={<HomePage />} />
+                  <Route path="/conversations/:id" element={<Workspace />} />
+                </Route>
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </ProtectedRoute>

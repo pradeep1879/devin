@@ -1,7 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { start, touch } from "./service";
 export function usePreview(id: string, visible: boolean) {
+  const pendingLaunch = useRef(false);
   const [expired, setExpired] = useState<unknown>();
   const action = useMutation({ mutationFn: () => start(id) });
   const url = expired ? undefined : action.data;
@@ -42,8 +43,14 @@ export function usePreview(id: string, visible: boolean) {
     error: expired || action.error,
     busy: action.isPending,
     launch: () => {
+      if (pendingLaunch.current) return;
+      pendingLaunch.current = true;
       setExpired(undefined);
-      action.mutate();
+      action.mutate(undefined, {
+        onSettled: () => {
+          pendingLaunch.current = false;
+        },
+      });
     },
   };
 }

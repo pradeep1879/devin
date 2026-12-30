@@ -32,13 +32,19 @@ export function useChanges(c: Conversation, p: Project, blocked: boolean) {
       changes.data?.filesChanged === 0
     )
       return "No saved changes to publish.";
-    if (changes.isPending || access.isPending || access.isFetching)
+    if (changes.isError) return "Retry loading the diff before publishing.";
+    if (
+      changes.isFetching ||
+      changes.isPending ||
+      access.isPending ||
+      access.isFetching
+    )
       return "Checking saved changes and repository access…";
     if (
       access.isError ||
       !access.data?.some((r) => r.id === p.githubRepositoryId)
     )
-      return "Repository access unavailable. Manage access from Import from GitHub.";
+      return "Repository access unavailable. Check GitHub repositories in the sidebar.";
   }
   return { changes, access, reason: disabledReason(), pr };
 }

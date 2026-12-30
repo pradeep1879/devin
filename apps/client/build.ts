@@ -13,7 +13,7 @@ const result = await Bun.build({
   plugins: [tailwind],
   minify: true,
   target: "browser",
-  sourcemap: "linked",
+  sourcemap: "none",
   define: {
     "process.env.BUN_PUBLIC_AGENT_ORIGIN": JSON.stringify(
       process.env.BUN_PUBLIC_AGENT_ORIGIN || "http://localhost:3006",

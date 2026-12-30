@@ -4,8 +4,16 @@ export async function start(id: string) {
   const { data } = await apiClient.post<{ previewUrl: string }>(
     path(id) + "/preview",
   );
-  const url = new URL(data.previewUrl);
-  if (url.protocol !== "https:" || url.origin === window.location.origin)
+  return validatePreview(data.previewUrl, window.location.origin);
+}
+export function validatePreview(value: string, clientOrigin: string) {
+  const url = new URL(value);
+  if (
+    url.username ||
+    url.password ||
+    url.protocol !== "https:" ||
+    url.origin === clientOrigin
+  )
     throw new Error("An isolated HTTPS preview is required.");
   return url.href;
 }

@@ -39,7 +39,9 @@ export function useRun(c: Conversation, lastRun?: string) {
     enabled: !run && !progress && !!lastRun,
     queryFn: ({ signal }) => readStatus(c.id, lastRun!, signal),
   });
-  const [uncertain, setUncertain] = useState<string>();
+  const [uncertain, setUncertain] = useState(() =>
+    client.getQueryData<string>(["uncertain", c.id]),
+  );
   const [stopping, setStopping] = useState<string>();
   const [error, setError] = useState<unknown>();
   const [sending, setSending] = useState(false);
@@ -59,13 +61,14 @@ export function useRun(c: Conversation, lastRun?: string) {
       setProgress(next);
       if (terminal(next.status)) {
         setUncertain(undefined);
+        client.removeQueries({ queryKey: ["uncertain", c.id], exact: true });
         reconcile(client, c, run);
       }
     });
   }, [run, uncertain, client, c.id]);
 
   function submit() {
-    if (!draft.trim() || sending || stopping === run) return;
+    if (!draft.trim() || sending || (run && stopping === run)) return;
     void once.current(async () => {
       setSending(true);
       setError(undefined);
@@ -142,11 +145,11 @@ export function useRun(c: Conversation, lastRun?: string) {
     error,
     sending,
     active,
-    stopping: stopping === run,
+    stopping: active && stopping === run,
     status,
     text: active ? progress?.text : undefined,
     notice:
-      active && uncertain === run
+      active && uncertain === run && progress?.status !== "RUNNING"
         ? "Message saved. Checking dispatch…"
         : active && progress?.disconnected
           ? "Live stream disconnected. Checking run status…"

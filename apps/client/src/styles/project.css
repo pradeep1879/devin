@@ -1,0 +1,329 @@
+.home {
+  max-width: 830px;
+  margin: auto;
+  padding: clamp(60px, 14vh, 160px) 36px 60px;
+  animation: show 0.2s ease-out;
+}
+.start h1 {
+  font-size: clamp(30px, 3vw, 38px);
+  font-weight: 530;
+  letter-spacing: -0.052em;
+  margin-bottom: 27px;
+  text-align: center;
+}
+.ideas {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.ideas .quiet {
+  color: #bfc4c6;
+  border: 1px solid var(--line);
+  font-weight: 440;
+  border-radius: 8px;
+  min-height: 32px;
+  font-size: 12.5px;
+  gap: 7px;
+}
+.ideas svg[width] {
+  width: 15px;
+  height: 15px;
+}
+.ideas button:first-child svg {
+  color: #8fc6eb;
+}
+.ideas button:nth-child(2) svg {
+  color: #e9b794;
+}
+.ideas button:nth-child(3) svg {
+  color: #afceab;
+}
+.recent {
+  margin-top: clamp(48px, 8vh, 96px);
+}
+.recent > div:first-child {
+  margin-bottom: 10px;
+}
+.recent h2 {
+  font-size: 14px;
+  font-weight: 530;
+  letter-spacing: -0.014em;
+}
+.recent .quiet {
+  margin-right: -8px;
+  font-weight: 425;
+}
+.recent-row {
+  color: var(--body);
+  font-size: 13.5px;
+  border-top: 1px solid var(--line);
+  gap: 12px;
+  padding: 15px 3px;
+}
+.recent-row > svg {
+  color: #8d9498;
+}
+.recent-row > svg:last-child {
+  width: 15px;
+}
+.recent-row:hover > svg {
+  color: var(--mint);
+}
+.pr-tag {
+  color: var(--mint);
+  gap: 4px;
+}
+.recent .note {
+  border-top: 1px solid var(--line);
+  padding-block: 22px;
+}
+.welcome {
+  width: min(100%, 1040px);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 6%;
+  margin: auto;
+  padding: 56px 42px;
+}
+.blueprint {
+  max-width: 100%;
+  width: 100%;
+  display: block;
+  color: var(--mint);
+}
+.setup-form {
+  max-width: 456px;
+}
+.setup-form > p,
+.pitch p,
+.auth p {
+  color: var(--muted);
+  line-height: 1.65;
+  max-width: 44ch;
+}
+.setup-form > p {
+  margin-top: -6px;
+}
+.project-form {
+  margin-top: 8px;
+  gap: 22px;
+}
+.project-dialog {
+  width: min(512px, calc(100% - 28px));
+}
+.seg {
+  display: flex;
+  gap: 4px;
+  border: 1px solid var(--line);
+  background: #101112;
+  border-radius: 10px;
+  padding: 4px;
+}
+.seg button {
+  flex: 1;
+  font-size: 13px;
+  min-height: 34px;
+  color: var(--muted);
+  border-radius: 6px;
+}
+.seg button[aria-pressed="true"] {
+  background: #292c2d;
+  color: var(--ink);
+  box-shadow: 0 1px 3px #0003;
+}
+.seg button[aria-pressed="true"] svg {
+  color: var(--mint);
+}
+.seg button:hover {
+  color: white;
+}
+.installation {
+  gap: 8px;
+}
+.installation > .size-4 {
+  height: 24px;
+  width: 24px;
+}
+.installation .quiet {
+  padding-inline: 5px;
+}
+.installation strong,
+.repo strong {
+  font-size: 13px;
+}
+.repositories {
+  gap: 12px;
+}
+.repos {
+  max-height: min(32dvh, 300px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 4px;
+  background: var(--inset);
+}
+.repo {
+  white-space: normal;
+}
+.repo small {
+  font-weight: 400;
+  font-size: 11px;
+  gap: 5px;
+  margin-top: 5px;
+}
+.repo small svg[width] {
+  width: 12px;
+  height: 12px;
+}
+.repos .note {
+  padding: 20px;
+}
+.auth-screen {
+  display: flex;
+  overflow: auto;
+  height: 100dvh;
+}
+.pitch {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  align-items: center;
+  background: var(--rail);
+  border-right: 1px solid var(--line);
+  position: relative;
+  padding: 70px 40px;
+}
+.pitch > .brand {
+  position: absolute;
+  top: 30px;
+  left: 36px;
+}
+.pitch > div {
+  width: min(90%, 470px);
+  margin: auto;
+}
+.pitch h1 {
+  margin: 32px 0 12px;
+}
+.auth {
+  margin: auto;
+  width: min(48%, 740px);
+  align-items: stretch;
+  padding: 50px clamp(24px, calc(24% - 180px), 190px);
+}
+.auth h1 {
+  font-size: 27px;
+  margin-bottom: 8px;
+}
+.social {
+  gap: 12px;
+}
+.social .btn {
+  flex: 1 1 0;
+}
+.social .btn {
+  font-size: 14px;
+}
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.divider:before,
+.divider:after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.auth [role="alert"],
+.splash [role="alert"] {
+  color: var(--danger);
+  font-size: 13px;
+}
+.auth .text-center {
+  text-align: center;
+  font-size: 13px;
+  margin: 0 auto;
+}
+.mobile-brand {
+  display: none;
+}
+@media (max-width: 1050px) {
+  .welcome {
+    max-width: 540px;
+    display: block;
+  }
+  .welcome-art {
+    max-width: 260px;
+    margin: 0 auto 32px;
+  }
+}
+@media (max-width: 820px) {
+  .pitch {
+    display: none;
+  }
+  .auth {
+    width: min(100%, 440px);
+    padding: 40px 24px;
+  }
+  .mobile-brand {
+    display: block;
+    margin-bottom: 24px;
+  }
+}
+@media (max-width: 670px) {
+  .home {
+    padding: clamp(42px, 10dvh, 88px) 18px 34px;
+  }
+  .ideas {
+    gap: 6px;
+    justify-content: flex-start;
+  }
+  .ideas .quiet {
+    font-size: 12px;
+    padding: 7px 8px;
+    gap: 5px;
+  }
+  .ideas .quiet svg[width] {
+    width: 14px;
+    height: 14px;
+  }
+  .recent {
+    margin-top: 48px;
+  }
+  .recent-row {
+    font-size: 13px;
+    gap: 9px;
+  }
+  .welcome {
+    padding: 24px 20px;
+  }
+  .welcome-art {
+    max-width: 210px;
+  }
+  .start h1 {
+    text-align: left;
+    font-size: 28px;
+  }
+  .recent .quiet {
+    font-size: 12px;
+  }
+}
+@media (max-width: 380px) {
+  .ideas .quiet {
+    font-size: 11px;
+    padding-inline: 5px;
+  }
+  .recent-row > svg:last-child {
+    display: none;
+  }
+  .seg button {
+    font-size: 12px;
+  }
+}

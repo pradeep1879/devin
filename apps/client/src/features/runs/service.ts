@@ -79,7 +79,11 @@ export function watch(
     await check();
     if (controller.signal.aborted) return;
     if (attempts < 4) timer = setTimeout(connect, 1000 * 2 ** attempts++);
-    else timer = setTimeout(recover, 8000);
+    else {
+      // keep polling even if the stream has been unavailable for a while
+      attempts++;
+      timer = setTimeout(attempts % 4 === 0 ? connect : recover, 8000);
+    }
   }
   function connect() {
     const stream = open(agentOrigin + "/api" + url + "/stream");

@@ -1,6 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  create,
   rename,
   conversations,
   detail,
@@ -21,6 +20,7 @@ export function useConversations(project: string) {
 export function useThread(id: string) {
   return useQuery({
     queryKey: threadKey(id),
+    enabled: !!id,
     queryFn: ({ signal }) => detail(id, signal),
   });
 }
@@ -30,11 +30,10 @@ export function useMessages(id: string) {
     queryFn: ({ signal }) => messages(id, signal),
   });
 }
-export function useTitle(project: string, conversation?: Conversation) {
+export function useTitle(project: string, conversation: Conversation) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (title: string) =>
-      conversation ? rename(conversation.id, title) : create(project, title),
+    mutationFn: (title: string) => rename(conversation.id, title),
     onSuccess: (c) => {
       client.setQueryData(threadKey(c.id), c);
       void client.invalidateQueries({ queryKey: listKey(project) });

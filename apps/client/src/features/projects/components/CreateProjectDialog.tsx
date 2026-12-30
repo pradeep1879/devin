@@ -1,9 +1,13 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Dialog, Failure } from "@/components/ui";
+import { useRef, useState } from "react";
+import { toast } from "sonner";
+import { ArrowRight, Box, Folder } from "lucide-react";
+import { Dialog, Failure, Spinner } from "@/components/ui";
+import { GitHubIcon } from "@/components/ui/GitHubIcon";
+import { useWorkspace } from "@/layouts/context";
 import { Repositories } from "../../github/Repositories";
 import { useCreateProject } from "../hooks/use-create-project";
 import type { CreateProjectInput } from "../services/projects-api";
+
 export function CreateProjectDialog({
   github,
   close,
@@ -11,35 +15,80 @@ export function CreateProjectDialog({
   github: boolean;
   close: () => void;
 }) {
-  const create = useCreateProject();
-  const [name, setName] = useState("");
-  const navigate = useNavigate();
-  function submit(input: CreateProjectInput) {
-    if (!create.isPending)
-      create.mutate(input, {
-        onSuccess: (p) => {
-          close();
-          navigate("/?project=" + p.id);
-        },
-      });
-  }
+  const [busy, setBusy] = useState(false);
   return (
     <Dialog
-      title={github ? "Import from GitHub" : "Create empty project"}
+      title="New project"
       close={close}
-      busy={create.isPending}
+      busy={busy}
+      variant="project-dialog"
     >
+      <ProjectForm initialGitHub={github} onBusy={setBusy} />
+    </Dialog>
+  );
+}
+export function ProjectForm({
+  initialGitHub = false,
+  onBusy,
+}: {
+  initialGitHub?: boolean;
+  onBusy?: (v: boolean) => void;
+}) {
+  const [github, setGitHub] = useState(initialGitHub);
+  const [name, setName] = useState("");
+  const create = useCreateProject();
+  const { choose } = useWorkspace();
+  const pending = useRef(false);
+  function submit(data: CreateProjectInput) {
+    if (pending.current) return;
+    pending.current = true;
+    onBusy?.(true);
+    create.mutate(data, {
+      onSuccess: (p) => {
+        toast.success(github ? "Repository imported" : "Project created");
+        choose(p.id);
+        requestAnimationFrame(() =>
+          document.querySelector<HTMLTextAreaElement>("#task-input")?.focus(),
+        );
+      },
+      onSettled: () => {
+        pending.current = false;
+        onBusy?.(false);
+      },
+    });
+  }
+  const busy = create.isPending;
+  return (
+    <div className="stack project-form">
+      <div className="seg" role="group" aria-label="Project source">
+        <button
+          aria-pressed={!github}
+          disabled={busy}
+          onClick={() => {
+            create.reset();
+            setGitHub(false);
+          }}
+        >
+          <Box />
+          Start empty
+        </button>
+        <button
+          aria-pressed={github}
+          disabled={busy}
+          onClick={() => {
+            create.reset();
+            setGitHub(true);
+          }}
+        >
+          <GitHubIcon />
+          From GitHub
+        </button>
+      </div>
       <Failure error={create.error} />
       {github ? (
         <Repositories
           choose={(repositoryId) => submit({ repositoryId })}
-          busy={
-            create.isPending &&
-            create.variables &&
-            "repositoryId" in create.variables
-              ? create.variables.repositoryId
-              : undefined
-          }
+          busy={busy}
         />
       ) : (
         <form
@@ -49,25 +98,39 @@ export function CreateProjectDialog({
             if (name.trim()) submit({ name });
           }}
         >
-          <label>
+          <label className="field">
             Project name
-            <input
-              autoFocus
-              required
-              maxLength={100}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="my-project"
-            />
+            <div className="input-group">
+              <Folder />
+              <input
+                data-focus
+                required
+                maxLength={100}
+                value={name}
+                disabled={busy}
+                placeholder="my-project"
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+            <small>
+              Starts with an empty Git repository. No GitHub account required.
+            </small>
           </label>
-          <button
-            className="primary"
-            disabled={create.isPending || !name.trim()}
-          >
-            {create.isPending ? "Creating…" : "Create project"}
+          <button className="btn primary full" disabled={busy || !name.trim()}>
+            {busy ? (
+              <>
+                <Spinner />
+                Creating workspace…
+              </>
+            ) : (
+              <>
+                Create project
+                <ArrowRight />
+              </>
+            )}
           </button>
         </form>
       )}
-    </Dialog>
+    </div>
   );
 }

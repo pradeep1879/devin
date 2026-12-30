@@ -11,8 +11,13 @@ export function useCreateProject() {
 
   return useMutation<Project, Error, CreateProjectInput>({
     mutationFn: createProject,
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: projectQueryKeys.all });
+    onSuccess: async (created) => {
+      await queryClient.cancelQueries({ queryKey: projectQueryKeys.lists() });
+      queryClient.setQueryData<Project[]>(
+        projectQueryKeys.lists(),
+        (list = []) => [created, ...list.filter((p) => p.id !== created.id)],
+      );
+      void queryClient.invalidateQueries({ queryKey: projectQueryKeys.all });
     },
   });
 }

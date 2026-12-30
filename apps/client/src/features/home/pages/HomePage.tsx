@@ -1,130 +1,140 @@
-import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import {
-  Folder,
-  FolderGit2,
+  Bug,
+  CodeXml,
+  FilePlus2,
   FolderPlus,
-  Search,
-  ChevronRight,
+  GitBranch,
+  Map,
+  PanelsTopLeft,
   Plus,
+  Terminal,
 } from "lucide-react";
-import { Brand, Failure, Loading } from "@/components/ui";
-import { GitHubIcon } from "@/components/ui/GitHubIcon";
-import { useProjects } from "../../projects/hooks/use-projects";
-import { CreateProjectDialog } from "../../projects/components/CreateProjectDialog";
-import { Account } from "../Account";
+import { NavToggle } from "@/layouts/Shell";
+import { useWorkspace } from "@/layouts/context";
+import { Blueprint } from "@/components/ui/Blueprint";
+import { ProjectIcon } from "@/layouts/Sidebar";
+import { Composer } from "../../conversations/Composer";
+import { useStart } from "../../conversations/useStart";
+import { ProjectForm } from "../../projects/components/CreateProjectDialog";
+import type { Project } from "../../projects/services/projects-api";
 import { Recent } from "../Recent";
 
-export function HomePage({ name, email }: { name: string; email: string }) {
-  const [params, setParams] = useSearchParams();
-  const [dialog, setDialog] = useState<"account" | "github" | "empty" | null>(
-    params.get("setup") === "complete" ? "github" : null,
-  );
-  const [search, setSearch] = useState("");
-  const projects = useProjects();
-  const current =
-    projects.data?.find((p) => p.id === params.get("project")) ??
-    projects.data?.[0];
-  const filtered = projects.data?.filter((p) =>
-    p.name.toLowerCase().includes(search.trim().toLowerCase()),
-  );
-  function close() {
-    setDialog(null);
-    if (params.has("setup")) setParams({}, { replace: true });
-  }
-  const actions = (
-    <div className="row actions">
-      <button onClick={() => setDialog("empty")}>
-        <Plus />
-        Create empty project
-      </button>
-      <button
-        className={current ? "" : "primary"}
-        onClick={() => setDialog("github")}
-      >
-        <GitHubIcon />
-        Import from GitHub
-      </button>
-    </div>
-  );
+export function HomePage() {
+  const { project, openProject } = useWorkspace();
+  if (!project)
+    return (
+      <>
+        <header className="bar">
+          <NavToggle />
+          <FolderPlus />
+          Workspace setup
+        </header>
+        <div className="frame center">
+          <div className="welcome">
+            <div className="welcome-art">
+              <Blueprint />
+            </div>
+            <div className="setup-form stack">
+              <h1>Create your first project</h1>
+              <p>
+                Start from scratch or bring a repository from GitHub. Each
+                conversation gets its own Git branch.
+              </p>
+              <ProjectForm />
+            </div>
+          </div>
+        </div>
+      </>
+    );
   return (
     <>
       <header className="bar">
-        <div className="row wrap">
-          <Brand />
-          <div className="grow" />
-          {current && actions}
-          <button
-            className="avatar"
-            aria-label="Account"
-            title={email}
-            onClick={() => setDialog("account")}
-          >
-            {(name || email).slice(0, 2).toUpperCase()}
-          </button>
-        </div>
+        <NavToggle />
+        <ProjectIcon project={project} />
+        <strong title={project.name} className="cut">
+          {project.name}
+        </strong>
+        {project.githubBranch && (
+          <span className="branch row">
+            <GitBranch size={14} />
+            <code className="cut">{project.githubBranch}</code>
+          </span>
+        )}
+        <button className="btn small push" onClick={() => openProject()}>
+          <Plus />
+          New project
+        </button>
       </header>
-      {projects.error && (
-        <Failure error={projects.error} retry={() => projects.refetch()} />
-      )}
-      {projects.isPending ? (
-        <div className="wrap home">
-          <Loading rows={5} />
-          <Loading rows={4} />
-        </div>
-      ) : current ? (
-        <div className="wrap home">
-          <aside>
-            <h2>Projects</h2>
-            <label className="search">
-              <Search />
-              <input
-                type="search"
-                aria-label="Find a project"
-                placeholder="Find a project…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
-            <div className="project-list">
-              {filtered?.map((p) => (
-                <button
-                  key={p.id}
-                  className="choice"
-                  aria-pressed={p.id === current.id}
-                  onClick={() => setParams({ project: p.id })}
-                >
-                  {p.source === "GITHUB" ? <FolderGit2 /> : <Folder />}
-                  <span className="grow truncate text-left" title={p.name}>
-                    {p.name}
-                  </span>
-                  {p.id === current.id && <ChevronRight />}
-                </button>
-              ))}
-              {filtered?.length === 0 && <p>No matching projects.</p>}
-            </div>
-          </aside>
-          <Recent key={current.id} project={current} />
-        </div>
-      ) : (
-        !projects.error && (
-          <section className="empty first">
-            <FolderPlus />
-            <h1>Create your first project</h1>
-            <p>
-              Import an existing repository or start from an empty Git project.
-            </p>
-            {actions}
-          </section>
-        )
-      )}
-      {dialog === "account" ? (
-        <Account email={email} close={close} />
-      ) : (
-        dialog && (
-          <CreateProjectDialog github={dialog === "github"} close={close} />
-        )
-      )}
+      <div className="frame">
+        <ProjectHome project={project} key={project.id} />
+      </div>
     </>
+  );
+}
+function ProjectHome({ project }: { project: Project }) {
+  const run = useStart(project.id);
+  const imported = project.source === "GITHUB";
+  const ideas = imported
+    ? [
+        {
+          icon: Map,
+          name: "Explore codebase",
+          text: "Walk me through this project’s structure, entry points and how to run it.",
+        },
+        {
+          icon: Bug,
+          name: "Fix a bug",
+          text: "Investigate and fix this bug. Add a regression test for it.\n\n",
+        },
+        {
+          icon: FilePlus2,
+          name: "Add a feature",
+          text: "Implement this feature using the existing conventions and verify it works.\n\n",
+        },
+      ]
+    : [
+        {
+          icon: PanelsTopLeft,
+          name: "Web app",
+          text: "Create a responsive web app in the project root using React and Vite. The app should ",
+        },
+        {
+          icon: CodeXml,
+          name: "Landing page",
+          text: "Build a responsive landing page in the project root for ",
+        },
+        {
+          icon: Terminal,
+          name: "CLI tool",
+          text: "Build and test a command-line tool that ",
+        },
+      ];
+  return (
+    <section className="home">
+      <div className="start">
+        <h1>What should we build?</h1>
+        <Composer
+          run={run}
+          branch={project.githubBranch ? "From " + project.githubBranch : null}
+        />
+        <div className="ideas">
+          {ideas.map(({ name, icon: Icon, text }) => (
+            <button
+              className="quiet"
+              disabled={!!run.draft.trim() || run.sending}
+              key={name}
+              onClick={() => {
+                run.setDraft(text);
+                document.getElementById("task-input")?.focus();
+              }}
+            >
+              <Icon />
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <Recent />
+    </section>
   );
 }

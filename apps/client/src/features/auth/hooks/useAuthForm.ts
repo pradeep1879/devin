@@ -58,6 +58,8 @@ export function useAuthForm({ mode, next }: { mode: AuthMode; next: string }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
+    setError(null);
     setBusy(true);
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email")).trim();

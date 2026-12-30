@@ -1,111 +1,158 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps } from "react";
-import Markdown from "react-markdown";
-import { Copy, ArrowDown, Layers, Terminal } from "lucide-react";
-import { toast } from "sonner";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  useDeferredValue,
+  memo,
+} from "react";
+import {
+  FileDiff,
+  ArrowDown,
+  CheckCheck,
+  CircleAlert,
+  CircleStop,
+  Network,
+  Terminal,
+} from "lucide-react";
+import { Mark, Spinner } from "@/components/ui";
+import { CopyText, MessageBody } from "./MessageBody";
 import type { Message } from "./api";
-
-function Code({ children }: ComponentProps<"pre">) {
-  const ref = useRef<HTMLPreElement>(null);
+const Entry = memo(function Entry({ message: m }: { message: Message }) {
+  const user = m.role === "USER";
   return (
-    <div className="codeblock">
-      <button
-        className="quiet"
-        aria-label="Copy code"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(ref.current!.innerText);
-            toast.success("Code copied");
-          } catch {
-            toast.error("Select the code to copy it manually.");
-          }
-        }}
-      >
-        <Copy />
-      </button>
-      <pre ref={ref}>{children}</pre>
+    <article className={user ? "message mine" : "message reply"}>
+      <header className="row">
+        {!user && <Mark size={20} />}
+        <strong>{user ? "You" : "Cloud Agent"}</strong>
+        <time
+          dateTime={m.createdAt}
+          title={new Date(m.createdAt).toLocaleString()}
+        >
+          {new Date(m.createdAt).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
+        </time>
+        <CopyText text={m.content} />
+      </header>
+      {user ? (
+        <p className="bubble">{m.content}</p>
+      ) : (
+        <MessageBody content={m.content} />
+      )}
+    </article>
+  );
+});
+function Activity({ status, active }: { status: string; active: boolean }) {
+  if (!active && !["Completed", "Cancelled", "Run failed"].includes(status))
+    return null;
+  const failed = status === "Run failed";
+  return (
+    <div
+      className={"row activity" + (active ? " live" : failed ? " red" : "")}
+      role="status"
+    >
+      {active ? (
+        status.includes("command") ? (
+          <Terminal />
+        ) : status.includes("subagent") ? (
+          <Network />
+        ) : (
+          <Spinner size={15} />
+        )
+      ) : failed ? (
+        <CircleAlert />
+      ) : status === "Cancelled" ? (
+        <CircleStop />
+      ) : (
+        <CheckCheck />
+      )}
+      {failed ? "Run failed. You can send a follow-up to try again." : status}
+      {active && (
+        <div className="dots">
+          <i />
+          <i />
+          <i />
+        </div>
+      )}
     </div>
   );
 }
-const components = {
-  pre: Code,
-  img: ({ alt }: ComponentProps<"img">) => <span>{alt}</span>,
-  a: ({ href, children }: ComponentProps<"a">) => (
-    <a href={href} target="_blank" rel="noreferrer">
-      {children}
-    </a>
-  ),
-};
 export function Transcript({
   messages,
   text,
+  status,
+  active,
+  onReview,
 }: {
   messages: Message[];
   text?: string;
+  status: string;
+  active: boolean;
+  onReview?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const column = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
+  const live = useDeferredValue(text);
   useLayoutEffect(() => {
-    const el = ref.current!;
-    if (follow) el.scrollTop = el.scrollHeight;
-  }, [messages, text, follow]);
+    const box = ref.current!;
+    if (!follow) return;
+    const move = () => {
+      box.scrollTop = box.scrollHeight;
+    };
+    move();
+    const observer = new ResizeObserver(move);
+    observer.observe(box);
+    observer.observe(column.current!);
+    return () => observer.disconnect();
+  }, [follow]);
   return (
-    <div className="history">
+    <div className="transcript">
       <div
-        className="scroll"
+        className="log"
         ref={ref}
-        tabIndex={0}
-        aria-label="Messages"
         onScroll={(e) => {
-          const el = e.currentTarget;
-          setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 72);
+          const box = e.currentTarget;
+          if (box.clientHeight)
+            setFollow(box.scrollHeight - box.scrollTop - box.clientHeight < 64);
         }}
       >
-        <div className="column">
-          {!messages.length && !text && (
+        <div className="messages" ref={column}>
+          {!messages.length && !active && (
             <div className="empty">
-              <Terminal />
-              <h2>What should the agent work on?</h2>
-              <p>Describe a change or ask a question about the code.</p>
+              <Mark size={32} />
+              <h2>Start the conversation</h2>
+              <p>
+                Describe your task below. The agent will work on this branch.
+              </p>
             </div>
           )}
-          {messages.map((m) => (
-            <article key={m.id}>
-              <h4 className="row">
-                {m.role === "USER" ? (
-                  "You"
-                ) : (
-                  <>
-                    <Layers />
-                    Cloud Agent
-                  </>
-                )}
-                <small>
-                  {new Date(m.createdAt).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                </small>
-              </h4>
-              {m.role === "USER" || m.content.length > 150000 ? (
-                <div className="plain">{m.content}</div>
-              ) : (
-                <Markdown components={components}>{m.content}</Markdown>
-              )}
-            </article>
+          {messages.map((message) => (
+            <Entry key={message.id} message={message} />
           ))}
-          {text && (
-            <article>
-              <h4 className="row">
-                <Layers />
-                Cloud Agent
-              </h4>
-              <div className="plain">{text}</div>
+          {active && (
+            <article className="message reply">
+              <header className="row">
+                <Mark size={20} />
+                <strong>Cloud Agent</strong>
+              </header>
+              {live && <MessageBody content={live} />}
             </article>
           )}
+          <div className="row after-answer">
+            <Activity status={status} active={active} />
+            {onReview && (
+              <button className="quiet small" onClick={onReview}>
+                <FileDiff />
+                Review changes
+              </button>
+            )}
+          </div>
         </div>
       </div>
       {!follow && (
-        <button className="jump" onClick={() => setFollow(true)}>
+        <button className="btn small jump" onClick={() => setFollow(true)}>
           <ArrowDown />
           Jump to latest
         </button>

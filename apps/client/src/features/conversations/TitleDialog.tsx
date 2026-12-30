@@ -1,61 +1,51 @@
-import { useNavigate } from "react-router-dom";
-import { Dialog, Failure } from "@/components/ui";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Dialog, Failure, Spinner } from "@/components/ui";
 import { useTitle } from "./hooks";
 import type { Conversation } from "./api";
-import { useState } from "react";
-
 export function TitleDialog({
-  project,
   conversation,
   close,
 }: {
-  project: string;
-  conversation?: Conversation;
+  conversation: Conversation;
   close: () => void;
 }) {
-  const action = useTitle(project, conversation);
-  const navigate = useNavigate();
-  const [title, setTitle] = useState(conversation?.title ?? "");
+  const action = useTitle(conversation.projectId, conversation);
+  const [title, setTitle] = useState(conversation.title);
   return (
-    <Dialog
-      title={conversation ? "Rename conversation" : "New conversation"}
-      close={close}
-      busy={action.isPending}
-    >
+    <Dialog title="Rename conversation" close={close} busy={action.isPending}>
       <form
         className="stack"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!action.isPending && title.trim())
+          if (title.trim() && !action.isPending)
             action.mutate(title.trim(), {
-              onSuccess: (c) => {
+              onSuccess: () => {
+                toast.success("Conversation renamed");
                 close();
-                if (!conversation) navigate("/conversations/" + c.id);
               },
             });
         }}
       >
-        <label>
-          Conversation title
+        <label className="field">
+          Title
           <input
-            autoFocus
             required
             maxLength={100}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="What are you working on?"
           />
         </label>
         <Failure error={action.error} />
         <button
-          className="primary"
-          disabled={!title.trim() || action.isPending}
+          className="btn primary"
+          disabled={
+            action.isPending ||
+            !title.trim() ||
+            title.trim() === conversation.title
+          }
         >
-          {action.isPending
-            ? "Saving…"
-            : conversation
-              ? "Save changes"
-              : "Start conversation"}
+          {action.isPending ? <Spinner /> : "Save changes"}
         </button>
       </form>
     </Dialog>

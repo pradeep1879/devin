@@ -1,10 +1,10 @@
 import { Link } from "react-router-dom";
-import { Brand } from "@/components/ui";
+import { Brand, Spinner } from "@/components/ui";
 import { useSetup } from "../useSetup";
 export function GitHubSetupPage() {
   const error = useSetup();
   return (
-    <div className="auth stack">
+    <div className="splash">
       <Brand />
       <h1>GitHub setup</h1>
       {error ? (
@@ -13,7 +13,10 @@ export function GitHubSetupPage() {
           <Link to="/">Return home and restart installation</Link>
         </>
       ) : (
-        <p role="status">Checking installation and syncing repositories…</p>
+        <p className="row" role="status">
+          <Spinner />
+          Checking installation and syncing repositories…
+        </p>
       )}
     </div>
   );

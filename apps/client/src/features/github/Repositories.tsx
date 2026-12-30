@@ -1,123 +1,202 @@
-import { useState } from "react";
-import { ExternalLink, LockKeyhole, RefreshCw } from "lucide-react";
-import { Failure, Loading } from "@/components/ui";
+import { useEffect, useState } from "react";
+import {
+  ArrowRight,
+  Check,
+  ExternalLink,
+  GitBranch,
+  LockKeyhole,
+  RefreshCw,
+  Search,
+} from "lucide-react";
+import { toast } from "sonner";
+import { Failure, Loading, Spinner } from "@/components/ui";
 import { GitHubIcon } from "@/components/ui/GitHubIcon";
 import { useAccess, useRepositories } from "./hooks";
 import type { GitHubInstallation } from "./services/github-api";
-function installationManageUrl(installation: GitHubInstallation): string {
-  if (installation.htmlUrl?.startsWith("https://github.com/"))
-    return installation.htmlUrl;
-  if (installation.accountType.toLowerCase() === "organization") {
-    return `https://github.com/organizations/${encodeURIComponent(installation.accountLogin)}/settings/installations/${installation.installationId}`;
-  }
-  return `https://github.com/settings/installations/${installation.installationId}`;
-}
+import { useWorkspace } from "@/layouts/context";
 
+function manage(a: GitHubInstallation) {
+  if (a.htmlUrl?.startsWith("https://github.com/")) return a.htmlUrl;
+  const org =
+    a.accountType.toLowerCase() === "organization"
+      ? "/organizations/" + encodeURIComponent(a.accountLogin)
+      : "";
+  return (
+    "https://github.com" + org + "/settings/installations/" + a.installationId
+  );
+}
 export function Repositories({
   choose,
   busy,
 }: {
   choose: (id: string) => void;
-  busy?: string;
+  busy: boolean;
 }) {
   const [search, setSearch] = useState("");
+  const [q, setQ] = useState("");
   const [visibility, setVisibility] = useState<"private" | "public" | "all">(
     "all",
   );
+  const [selected, setSelected] = useState<string>();
   const { accounts, connect, sync } = useAccess();
-  const repos = useRepositories(search, visibility);
-  const disabled = !!busy || sync.isPending || connect.isPending;
+  const workspace = useWorkspace();
+  const ready = !!accounts.data?.some((a) => a.status === "ACTIVE");
+  const repos = useRepositories(q, visibility, ready);
+  const disabled = busy || sync.isPending || connect.isPending;
+  useEffect(() => {
+    const t = setTimeout(() => setQ(search.trim()), 180);
+    return () => clearTimeout(t);
+  }, [search]);
+  const repo = repos.data?.find((r) => r.id === selected);
+  const existing =
+    repo && workspace.projects.find((p) => p.githubRepositoryId === repo.id);
   return (
-    <div className="stack">
+    <div className="stack repositories">
+      {accounts.isPending && <Loading rows={2} />}
       <Failure error={accounts.error} retry={() => accounts.refetch()} />
-      {accounts.isPending && <Loading rows={1} />}
       {accounts.data?.map((a) => (
-        <div className="row" key={a.id}>
+        <div className="row installation" key={a.id}>
           <GitHubIcon />
-          <strong className="truncate">{a.accountLogin}</strong>
-          <small>
-            {a.status === "ACTIVE" ? a.repositoryCount + " repos" : a.status}
-          </small>
+          <div className="grow cut">
+            <strong className="cut">{a.accountLogin}</strong>
+            <small>
+              {a.status === "ACTIVE"
+                ? a.repositoryCount +
+                  (a.repositoryCount === 1 ? " repository" : " repositories")
+                : a.status.toLowerCase()}
+            </small>
+          </div>
           <a
-            className="row ml-auto"
-            href={installationManageUrl(a)}
+            className="quiet"
+            href={manage(a)}
             target="_blank"
             rel="noreferrer"
           >
-            Manage <ExternalLink />
+            Manage <ExternalLink size={13} />
           </a>
           <button
+            className="icon"
+            title="Sync repository access"
             disabled={disabled || a.status !== "ACTIVE"}
-            aria-label={"Refresh " + a.accountLogin}
-            onClick={() => sync.mutate(Number(a.installationId))}
+            aria-label={"Sync " + a.accountLogin}
+            onClick={() =>
+              sync.mutate(Number(a.installationId), {
+                onSuccess: () => toast.success("Repository access updated"),
+              })
+            }
           >
-            <RefreshCw className={sync.isPending ? "animate-spin" : ""} />
+            <RefreshCw className={sync.isPending ? "spin" : ""} />
           </button>
         </div>
       ))}
-      {!accounts.isPending &&
-      !accounts.data?.some((a) => a.status === "ACTIVE") ? (
-        <p>
-          Connect the GitHub App to choose which repositories Cloud Agent can
-          access.
-        </p>
-      ) : null}
-      <button disabled={disabled} onClick={() => connect.mutate()}>
-        <GitHubIcon />
-        {connect.isPending
-          ? "Connecting…"
-          : accounts.data?.length
-            ? "Configure GitHub access"
-            : "Connect GitHub"}
-      </button>
       <Failure error={sync.error || connect.error} />
-      {!!accounts.data?.some((a) => a.status === "ACTIVE") && (
+      {!ready && !accounts.isPending && !accounts.error && (
+        <div className="empty compact">
+          <GitHubIcon />
+          <h3>Connect GitHub</h3>
+          <p>
+            Choose which repositories Cloud Agent can access through the GitHub
+            App.
+          </p>
+        </div>
+      )}
+      {ready && (
         <>
           <div className="row">
-            <input
-              aria-label="Search repositories"
-              type="search"
-              placeholder="Find a repository…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+            <label className="input-group grow">
+              <Search />
+              <input
+                type="search"
+                aria-label="Search repositories"
+                placeholder="Find a repository"
+                value={search}
+                disabled={busy}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setSelected(undefined);
+                }}
+              />
+            </label>
             <select
               aria-label="Visibility"
+              disabled={busy}
               value={visibility}
-              onChange={(e) =>
-                setVisibility(e.target.value as typeof visibility)
-              }
+              onChange={(e) => {
+                setVisibility(e.target.value as typeof visibility);
+                setSelected(undefined);
+              }}
             >
-              <option value="all">All</option>
+              <option value="all">All repos</option>
               <option value="private">Private</option>
               <option value="public">Public</option>
             </select>
           </div>
           <Failure error={repos.error} retry={() => repos.refetch()} />
           <div className="repos">
-            {repos.isPending && <Loading />}
-            {repos.data?.length === 0 && (
-              <p>
-                No accessible repositories match. Check filters or manage access
-                above.
+            {repos.isPending || q !== search.trim() ? (
+              <Loading />
+            ) : repos.data?.length === 0 ? (
+              <p className="note">
+                No matching repositories. Try changing the filter or managing
+                access.
               </p>
-            )}
-            {repos.data?.map((r) => (
-              <div className="row item" key={r.id}>
-                <div className="grow min-w-0">
-                  <strong>{r.fullName}</strong>
-                  <small className="row">
-                    {r.isPrivate && <LockKeyhole />}
-                    {r.visibility} · {r.defaultBranch}
-                  </small>
-                </div>
-                <button disabled={disabled} onClick={() => choose(r.id)}>
-                  {busy === r.id ? "Importing…" : "Import"}
+            ) : (
+              repos.data?.map((r) => (
+                <button
+                  key={r.id}
+                  disabled={disabled}
+                  className="nav-item repo"
+                  aria-pressed={r.id === selected}
+                  onClick={() => setSelected(r.id)}
+                >
+                  <div className="grow cut">
+                    <strong className="cut">{r.fullName}</strong>
+                    <small className="row">
+                      {r.isPrivate && <LockKeyhole />}
+                      {r.visibility}{" "}
+                      {r.defaultBranch && (
+                        <>
+                          <GitBranch />
+                          {r.defaultBranch}
+                        </>
+                      )}
+                    </small>
+                  </div>
+                  {selected === r.id && <Check />}
                 </button>
-              </div>
-            ))}
+              ))
+            )}
           </div>
+          <button
+            className="btn primary full"
+            disabled={!repo || disabled}
+            onClick={() =>
+              existing ? workspace.choose(existing.id) : repo && choose(repo.id)
+            }
+          >
+            {busy ? (
+              <>
+                <Spinner />
+                Importing repository…
+              </>
+            ) : (
+              <>
+                {existing ? "Open existing project" : "Import repository"}
+                <ArrowRight />
+              </>
+            )}
+          </button>
         </>
+      )}
+      {!accounts.isPending && (
+        <button
+          className={ready ? "quiet" : "btn primary"}
+          disabled={disabled}
+          onClick={() => connect.mutate()}
+        >
+          {connect.isPending ? <Spinner /> : <GitHubIcon />}
+          {ready ? "Configure GitHub access" : "Connect GitHub"}
+        </button>
       )}
     </div>
   );

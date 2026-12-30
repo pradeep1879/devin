@@ -4,6 +4,7 @@ export type Conversation = {
   projectId: string;
   title: string;
   activeRunId: string | null;
+  branchName?: string;
   baseCommit: string | null;
   currentCommit: string | null;
   updatedAt: string;

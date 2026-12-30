@@ -5,18 +5,23 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ProtectedRoute } from "./ProtectedRoute";
 
 test("does not render protected content when there is no session", () => {
-  const html = renderToString(createElement(
-    MemoryRouter,
-    { initialEntries: ["/"] },
+  const html = renderToString(
     createElement(
-      Routes,
-      null,
-      createElement(Route, {
-        path: "/",
-        element: createElement(ProtectedRoute, { session: null, children: createElement("p", null, "Private workspace") }),
-      }),
+      MemoryRouter,
+      { initialEntries: ["/"] },
+      createElement(
+        Routes,
+        null,
+        createElement(Route, {
+          path: "/",
+          element: createElement(ProtectedRoute, {
+            session: null,
+            children: createElement("p", null, "Private workspace"),
+          }),
+        }),
+      ),
     ),
-  ));
+  );
 
   expect(html).not.toContain("Private workspace");
 });
