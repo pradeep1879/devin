@@ -2,6 +2,7 @@ import type { ContextMessage } from "../context/context.type";
 import { appendToolCall, type PendingToolCall } from "./appendToolCall";
 import { openRouter } from "./client";
 import { convertToOpenRouterMessages } from "./message";
+import { modelError, OpenRouterFailure } from "./openRouterFailure";
 import { getTools } from "./tools";
 
 type CallModelInput = {
@@ -32,7 +33,9 @@ export const callModel = async ({
       },
     },
     { signal }
-  );
+  ).catch((error: unknown) => {
+    throw modelError(error, signal)
+  });
 
   let text = "";
   let totalTokens: number | null = null;
@@ -41,8 +44,8 @@ export const callModel = async ({
 
   for await (const chunk of stream){
     signal.throwIfAborted();
-    if(chunk.error){
-      throw new Error(`MODEL_STREAM_ERROR: ${chunk.error.code}`);
+     if (chunk.error) {
+      throw modelError(chunk.error, signal);
     }
     if (chunk.usage) {
       totalTokens = chunk.usage.totalTokens;
@@ -74,11 +77,11 @@ export const callModel = async ({
   const expectedReason = toolCalls.size > 0 ? "tool_calls" : "stop";
 
   if (finishReason !== expectedReason) {
-    throw new Error(`INCOMPLETE_MODEL_RESPONSE: ${finishReason ?? "disconnected"}`);
+    throw new OpenRouterFailure(finishReason === "length" ? "OR_LENGTH" : "OR_INTERRUPTED");
   }
 
   if (!toolCalls.size && !text.trim()){ 
-    throw new Error("EMPTY_MODEL_RESPONSE");
+    throw new OpenRouterFailure("OR_EMPTY");
   }
 
 

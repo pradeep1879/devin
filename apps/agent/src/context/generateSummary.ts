@@ -4,6 +4,7 @@ import type {
 } from "../agent-loop/message.types";
 
 import { openRouter } from "../llm/client";
+import { modelError, OpenRouterFailure } from "../llm/openRouterFailure";
 
 type GenerateSummaryInput = {
   model: string;
@@ -60,7 +61,9 @@ export async function generateSummary({
       },
     },
     { signal }
-  );
+  ).catch((error: unknown) => {
+    throw modelError(error, signal)
+  });
 
   signal.throwIfAborted();
 
@@ -68,8 +71,12 @@ export async function generateSummary({
   const text = choice?.message.content;
 
   // don't replace a good summary with an empty or cut-off one
-  if (choice?.finishReason !== "stop" || typeof text !== "string" || !text.trim()){
-    throw new Error("INVALID_AGENT_SUMMARY");
+  if (choice?.finishReason !== "stop") {
+    throw new OpenRouterFailure("OR_INTERRUPTED");
+  }
+
+  if (typeof text !== "string" || !text.trim()) {
+    throw new OpenRouterFailure("OR_EMPTY");
   }
 
   const summary = text.trim();

@@ -1,5 +1,6 @@
   import { withConversationLock } from "@repo/db";
 import type { AgentRunJobData } from "@repo/redis";
+import { OpenRouterFailure } from "../llm/openRouterFailure";
 
 
 type Interruption =
@@ -27,6 +28,9 @@ function failureMessage(
   }
 
   const { error } = interruption;
+  if (error instanceof OpenRouterFailure) {
+    return error.message;
+  }
 
   if (error instanceof Error) {
 
