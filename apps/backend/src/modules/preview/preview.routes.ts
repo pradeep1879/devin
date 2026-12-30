@@ -32,8 +32,8 @@ function getPreviewParams(req: Request, res: Response) {
 
 
 previewRouter.post("/:conversationId/preview", requireAuth, async (req, res) => {
+  console.log("Preview endpoint called", req.params);
     const { userId, conversationId } = getPreviewParams(req, res);
-
     const result = await getPreviewUrl(
       userId,
       conversationId

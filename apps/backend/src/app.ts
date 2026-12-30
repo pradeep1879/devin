@@ -13,6 +13,11 @@ import diffRouter from "./modules/diff/diff.routes.ts"
 import previewRouter from "./modules/preview/preview.routes.ts";
 
 export const app = express();
+app.use((req, res, next) => {
+  console.log(req.method, req.path);
+
+  next();
+});
 app.disable("x-powered-by");
 app.use(cors({ origin: env.clientUrl, credentials: true }));
 app.get("/health", (req, res) => res.json({ status: "ok" }));

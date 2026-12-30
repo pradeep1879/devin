@@ -15,8 +15,17 @@ export async function getPreviewUrl(
 
   const sandbox = await connectToSandbox(sandboxId);
 
-  const previewUrl = await startPreviewServer(sandbox);
+  const info = await sandbox.getInfo();
 
+  console.log("Sandbox network configuration", {
+    sandboxId: sandbox.sandboxId,
+    allowPublicTraffic: info.network?.allowPublicTraffic,
+    hasTrafficAccessToken: Boolean(sandbox.trafficAccessToken),
+  });
+
+
+  const previewUrl = await startPreviewServer(sandbox);
+  console.log("Preview URL", previewUrl);
   return { previewUrl };
 }
 

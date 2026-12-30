@@ -15,13 +15,28 @@ export const WORKSPACE_PATH = "/home/user/workspace"; // destination where we cl
 export const createSandbox = async () => {
   const sandbox = await Sandbox.create({
     timeoutMs: SANDBOX_TIMEOUT_MS,
+
     network: {
       allowPublicTraffic: true,
-    }
+      maskRequestHost: "localhost:${PORT}",
+    },
   });
 
-  return sandbox;
-}
+  try {
+    await sandbox.commands.run(
+      "apt-get update && apt-get install -y psmisc",
+      {
+        user: "root",
+        timeoutMs: 120_000,
+      }
+    );
+
+    return sandbox;
+  } catch (error) {
+    await sandbox.kill().catch(console.error);
+    throw error;
+  }
+};
 
 
 export const connectToSandbox = async (sandboxId: string) => {

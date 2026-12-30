@@ -43,6 +43,7 @@ export const detectProjectType = async (
     `${WORKSPACE_PATH}/package.json`
   );
 
+  console.log(content)
   let manifest: unknown;
   try {
     manifest = JSON.parse(content);
