@@ -5,8 +5,23 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: bash deploy/hosted/render-build.sh
-    startCommand: bash deploy/hosted/render-start.sh api
+    buildCommand: |-
+      set -e
+      command -v git >/dev/null
+      env -u NODE_ENV bun install --frozen-lockfile --ignore-scripts
+      cd packages/db
+      bun run generate
+    startCommand: |-
+      set -eu
+      : "${PORT:?Missing PORT}"
+      SITE_URL="${SITE_URL%/}"
+      echo "$SITE_URL" | grep -Eq '^https://[a-zA-Z0-9.-]+$' || { echo "Invalid SITE_URL"; exit 1; }
+      export CLIENT_URL="$SITE_URL" BETTER_AUTH_URL="$SITE_URL"
+      export CLOUD_AGENT_USER_IDS="${CLOUD_AGENT_USER_IDS:-setup}"
+      export GITHUB_APP_CALLBACK_URL="$SITE_URL/api/github/authorize/callback"
+      (cd packages/db && DATABASE_URL="${MIGRATION_DATABASE_URL:-$DATABASE_URL}" bun run migrate-deploy)
+      cd apps/backend
+      exec bun index.ts
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
@@ -62,8 +77,40 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: bash deploy/hosted/render-build.sh
-    startCommand: bash deploy/hosted/render-start.sh agent
+    buildCommand: |-
+      set -e
+      command -v git >/dev/null
+      env -u NODE_ENV bun install --frozen-lockfile --ignore-scripts
+      cd packages/db
+      bun run generate
+    startCommand: |-
+      set -eu
+      : "${PORT:?Missing PORT}"
+      SITE_URL="${SITE_URL%/}"
+      echo "$SITE_URL" | grep -Eq '^https://[a-zA-Z0-9.-]+$' || { echo "Invalid SITE_URL"; exit 1; }
+      export CLIENT_URL="$SITE_URL" BETTER_AUTH_URL="$SITE_URL"
+      echo "$BACKEND_URL" | grep -Eq '^https://[a-zA-Z0-9.-]+\.onrender\.com/?$' || { echo "Invalid BACKEND_URL"; exit 1; }
+      bun -e '
+        import { prisma } from "./packages/db/client";
+        const deadline = Date.now() + 120000;
+        try {
+          while (true) {
+            try {
+              await prisma.agentRun.findFirst({ select: { recoveryCount: true } });
+              break;
+            } catch (e) {
+              if (!["P2021", "P2022"].includes(e.code) || Date.now() >= deadline)
+                throw new Error("Schema check failed: " + e.code);
+              console.log("Waiting for API migrations");
+              await Bun.sleep(3000);
+            }
+          }
+        } finally {
+          await prisma.$disconnect();
+        }
+      '
+      cd apps/agent
+      exec bun index.ts
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
