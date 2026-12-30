@@ -1,4 +1,4 @@
-# Both services build from the monorepo root. Select the same region for both.
+# Both services build from the monorepo root. Select the same region for  both.
 services:
   - type: web
     name: cloud-agent-api
