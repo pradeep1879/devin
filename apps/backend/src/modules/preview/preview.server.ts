@@ -47,6 +47,7 @@ export const detectProjectType = async (
   let manifest: unknown;
   try {
     manifest = JSON.parse(content);
+    console.log("manifest from detecProjecType", manifest)
   } catch (error) {
     throw new ApiError(400, "Invalid JSON in package.json")
   }

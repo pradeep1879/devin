@@ -1,5 +1,5 @@
 import { prisma, withConversationLock } from "@repo/db";
-import { connectToSandbox } from "../sandbox/sandbox.client";
+import { connectToSandbox, WORKSPACE_PATH } from "../sandbox/sandbox.client";
 import { preparePreviewSandbox } from "./preview.sandbox";
 import { startPreviewServer } from "./preview.server";
 import { ApiError } from "../../shared/errors/application-error";
@@ -15,7 +15,13 @@ export async function getPreviewUrl(
 
   const sandbox = await connectToSandbox(sandboxId);
 
+  const entries = await sandbox.files.list(
+      WORKSPACE_PATH,
+      { depth: 1 }
+    );
+console.log("enteries from sandbox", entries)
   const info = await sandbox.getInfo();
+
 
   console.log("Sandbox network configuration", {
     sandboxId: sandbox.sandboxId,
