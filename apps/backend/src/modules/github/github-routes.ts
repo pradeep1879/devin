@@ -62,33 +62,18 @@ githubRouter.get("/install", requireAuth, async (req, res) => {
 
 
 githubRouter.get("/setup", (req, res) => {
-  const {
-    installation_id,
-    setup_action,
-    state,
-  } = req.query;
+  const { installation_id, setup_action, state } = req.query;
 
-  if(
-    typeof installation_id !== "string" ||
-    !/^\d+$/.test(installation_id) ||
-    !Number.isSafeInteger(Number(installation_id)) ||
-    Number(installation_id) <= 0
-  ) {
+  if(typeof installation_id !== "string" ||!/^\d+$/.test(installation_id) ||!Number.isSafeInteger(Number(installation_id)) ||Number(installation_id) <= 0){
     throw new ApiError(400, "Invalid installation ID");
   }
 
-  if (
-    setup_action !== "install" &&
-    setup_action !== "update"
-  ) {
+  if (setup_action !== "install" && setup_action !== "update"){
     throw new ApiError(400, "Invalid setup action");
   }
 
   if (setup_action === "install" || state !== undefined) {
-    if (
-      typeof state !== "string" ||
-      !/^[a-f0-9]{64}$/i.test(state)
-    ) {
+    if (typeof state !== "string" ||!/^[a-f0-9]{64}$/i.test(state)){
       throw new ApiError(400, "Invalid installation state");
     }
   }
@@ -110,10 +95,7 @@ githubRouter.post("/setup", requireAuth, express.json({ limit: "16kb" }), async 
 
     const userId = res.locals.authSession?.user.id;
 
-    if (
-      !Number.isSafeInteger(installationId) ||
-      installationId <= 0
-    ) {
+    if (!Number.isSafeInteger(installationId) || installationId <= 0){
       throw new ApiError(400, "Invalid installation ID");
     }
 
@@ -122,10 +104,7 @@ githubRouter.post("/setup", requireAuth, express.json({ limit: "16kb" }), async 
     }
 
     if (state) {
-      if (
-        typeof state !== "string" ||
-        !/^[a-f0-9]{64}$/i.test(state)
-      ) {
+      if (typeof state !== "string" || !/^[a-f0-9]{64}$/i.test(state)){
         throw new ApiError(400, "Invalid installation state");
       }
 
