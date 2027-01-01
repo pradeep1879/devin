@@ -44,6 +44,73 @@ export async function startGitHubInstallation(userId: string) {
   return { url };
 }
 
+
+export const syncInstallationRepositories = async (
+  installationId: number
+) => {
+  const installation = await prisma.githubInstallation.findUnique({
+    where:{ installationId }
+  });
+
+  if(!installation || installation.status !== "ACTIVE"){
+    throw new ApiError(400, "This github installation is not active or invalid")
+  }
+
+  const repositories = await getInstallationRepositories(installationId);
+
+  const repositoryIds = repositories.map((repo) => BigInt(repo.id));
+
+  await prisma.$transaction(async(tx) => {
+    for(const repo of repositories){
+      const fields = {
+        repositoryId: BigInt(repo.id),
+        name: repo.name,
+        owner: repo.owner.login,
+        fullName: repo.full_name,
+        description: repo.description ?? null,
+        language: repo.language ?? null,
+        defaultBranch: repo.default_branch ?? null,
+        cloneUrl: repo.clone_url,
+        htmlUrl: repo.html_url,
+        isPrivate: repo.private,
+        visibility:
+          repo.visibility ?? (repo.private ? "private" : "public"),
+        isAccessible: true,
+      };
+
+      await tx.githubRepository.upsert({
+        where: {
+          repositoryId_githubInstallationId: {
+            repositoryId: BigInt(repo.id),
+            githubInstallationId: installation.id,
+          },
+        },
+        create: {
+          ...fields,
+          githubInstallationId: installation.id,
+        },
+        update: fields,
+      })
+    }
+    //every repository belonging to that installation is marked inaccessible.
+    await tx.githubRepository.updateMany({
+      where:{
+        githubInstallationId: installation.id,
+        ...(repositoryIds.length > 0 ? { repositoryId: { notIn: repositoryIds }} : {})
+      },
+      data:{
+        isAccessible: false
+      }
+    });
+  });
+
+
+  return {
+    repositoryCount: repositories.length
+  }
+}
+
+
 const saveVerifiedInstallation = async (
   installationId: number,
   userId: string,
@@ -116,70 +183,6 @@ const saveVerifiedInstallation = async (
   }
 }
 
-export const syncInstallationRepositories = async (
-  installationId: number
-) => {
-  const installation = await prisma.githubInstallation.findUnique({
-    where:{ installationId }
-  });
-
-  if(!installation || installation.status !== "ACTIVE"){
-    throw new ApiError(400, "This github installation is not active or invalid")
-  }
-
-  const repositories = await getInstallationRepositories(installationId);
-
-  const repositoryIds = repositories.map((repo) => BigInt(repo.id));
-
-  await prisma.$transaction(async(tx) => {
-    for(const repo of repositories){
-      const fields = {
-        repositoryId: BigInt(repo.id),
-        name: repo.name,
-        owner: repo.owner.login,
-        fullName: repo.full_name,
-        description: repo.description ?? null,
-        language: repo.language ?? null,
-        defaultBranch: repo.default_branch ?? null,
-        cloneUrl: repo.clone_url,
-        htmlUrl: repo.html_url,
-        isPrivate: repo.private,
-        visibility:
-          repo.visibility ?? (repo.private ? "private" : "public"),
-        isAccessible: true,
-      };
-
-      await tx.githubRepository.upsert({
-        where: {
-          repositoryId_githubInstallationId: {
-            repositoryId: BigInt(repo.id),
-            githubInstallationId: installation.id,
-          },
-        },
-        create: {
-          ...fields,
-          githubInstallationId: installation.id,
-        },
-        update: fields,
-      })
-    }
-    //every repository belonging to that installation is marked inaccessible.
-    await tx.githubRepository.updateMany({
-      where:{
-        githubInstallationId: installation.id,
-        ...(repositoryIds.length > 0 ? { repositoryId: { notIn: repositoryIds}} : {})
-      },
-      data:{
-        isAccessible: false
-      }
-    });
-  });
-
-
-  return {
-    repositoryCount: repositories.length
-  }
-}
 
 export async function getUserInstallations(userId: string) {
   const installations = await prisma.githubInstallation.findMany({
@@ -223,22 +226,13 @@ export async function getUserRepositories(
   const repositories = await prisma.githubRepository.findMany({
     where: {
       isAccessible: true,
-
       installation: {
         userId,
         status: "ACTIVE",
       },
-
       visibility: filters.visibility,
-
-      fullName: filters.search
-        ? {
-            contains: filters.search,
-            mode: "insensitive",
-          }
-        : undefined,
+      fullName: filters.search ? { contains: filters.search, mode: "insensitive" } : undefined,
     },
-
     include: {
       installation: {
         select: {
@@ -268,58 +262,6 @@ export async function getUserRepositories(
   );
 }
 
-
-export async function refreshUserGitHubInstallation(
-  userId: string,
-  installationId: number
-) {
-  if(!Number.isSafeInteger(installationId) || installationId <= 0){
-    throw new ApiError(400, "Invalid installation ID");
-  }
-
-  const installation = await prisma.githubInstallation.findUnique({
-    where: {
-      installationId: BigInt(installationId),
-    },
-  });
-
-  if(!installation || installation.userId !== userId){
-    throw new ApiError(404, "Installation not found");
-  }
-
-  if(installation.status !== "ACTIVE"){
-    throw new ApiError(409, "Installation is not active");
-  }
-
-  const { data } = await githubApp.octokit.request(
-    "GET /app/installations/{installation_id}",
-    {
-      installation_id: installationId,
-    }
-  );
-
-  if(!data.account || BigInt(data.account.id) !== installation.accountId){
-    throw new ApiError(409, "Installation verification failed");
-  }
-
-  const result = await syncInstallationRepositories(
-    installationId
-  );
-
-  await prisma.githubInstallation.update({
-    where: {
-      id: installation.id,
-    },
-    data: {
-      repositorySelection: data.repository_selection,
-    },
-  });
-
-  return {
-    installationId: installationId.toString(),
-    repositoryCount: result.repositoryCount,
-  };
-}
 
 
 export async function startGitHubAuthorization(
@@ -424,4 +366,55 @@ export async function completeGitHubAuthorization(
     userId,
     githubUserId
   );
+}
+
+
+export async function refreshUserGitHubInstallation(
+  userId: string,
+  installationId: number
+) {
+  if(!Number.isSafeInteger(installationId) || installationId <= 0){
+    throw new ApiError(400, "Invalid installation ID");
+  }
+
+  const installation = await prisma.githubInstallation.findUnique({
+    where: {
+      installationId: BigInt(installationId),
+    },
+  });
+
+  if(!installation || installation.userId !== userId){
+    throw new ApiError(404, "Installation not found");
+  }
+
+  if(installation.status !== "ACTIVE"){
+    throw new ApiError(409, "Installation is not active");
+  }
+
+  const { data } = await githubApp.octokit.request(
+    "GET /app/installations/{installation_id}",
+    {
+      installation_id: installationId,
+    }
+  );
+
+  if(!data.account || BigInt(data.account.id) !== installation.accountId){
+    throw new ApiError(409, "Installation verification failed");
+  }
+
+  const result = await syncInstallationRepositories(installationId);
+
+  await prisma.githubInstallation.update({
+    where: {
+      id: installation.id,
+    },
+    data: {
+      repositorySelection: data.repository_selection,
+    },
+  });
+
+  return {
+    installationId: installationId.toString(),
+    repositoryCount: result.repositoryCount,
+  };
 }
